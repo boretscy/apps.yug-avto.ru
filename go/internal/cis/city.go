@@ -72,6 +72,15 @@ func (s *Service) applyCityFilter(f *VehicleFilter, r *http.Request) string {
 		return ""
 	}
 
+	// Всегда объединяем Краснодар и Яблоновский в фильтрации
+	if seen["Краснодар"] && !seen["Яблоновский"] {
+		seen["Яблоновский"] = true
+		matched = append(matched, knownCities["yablonovskiy"])
+	} else if seen["Яблоновский"] && !seen["Краснодар"] {
+		seen["Краснодар"] = true
+		matched = append(matched, knownCities["krasnodar"])
+	}
+
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].Order != matched[j].Order {
 			return matched[i].Order < matched[j].Order
