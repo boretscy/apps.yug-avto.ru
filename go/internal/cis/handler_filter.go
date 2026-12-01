@@ -57,6 +57,7 @@ func (s *Service) handleFilter(w http.ResponseWriter, r *http.Request) {
 
 	filter := parseFilter(r)
 	filter.TypeID = typeID
+	inCity := s.applyCityFilter(&filter, r)
 
 	if !s.SanitizeFilter(&filter, typeID) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -472,7 +473,7 @@ func (s *Service) handleFilter(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]interface{}{
-		"in_city":    "Краснодаре, Майкопе, Новороссийске и Яблоновском",
+		"in_city":    inCity,
 		"totalCount": totalCount,
 		"dropLists": map[string]interface{}{
 			"mode":          modeItems,

@@ -32,6 +32,7 @@ func (s *Service) handleRandom(w http.ResponseWriter, r *http.Request) {
 	f.TypeID = typeID
 	f.Sort = "random"
 	f.Limit = limit
+	s.applyCityFilter(&f, r)
 
 	// Parse price=min,max format
 	if price := q.Get("price"); price != "" {

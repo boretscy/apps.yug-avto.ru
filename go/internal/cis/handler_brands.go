@@ -20,6 +20,7 @@ func (s *Service) handleBrands(w http.ResponseWriter, r *http.Request) {
 
 	f := parseFilter(r)
 	f.TypeID = typeID
+	s.applyCityFilter(&f, r)
 
 	if !s.SanitizeFilter(&f, typeID) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{
