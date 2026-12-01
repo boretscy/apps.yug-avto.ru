@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-01]
+### Added
+- **Фильтрация по городу в Go API (`go/internal/cis/city.go`, `query.go`, `handler_filter.go`, `handler_vehicles.go`, `handler_brands.go`, `handler_random.go`):**
+  - Добавлен резолвер `applyCityFilter` для параметра `?city=` (поддержка кириллических названий и латинских слагов) с выборкой кодов ДЦ `SELECT DISTINCT code FROM yapps_app_cis_dealerships WHERE city IN (...)`.
+  - В `VehicleFilter` и `buildConditions` добавлено условие фильтрации по `CityDealerships` (с защитой `1 = 0` при отсутствии ДЦ в запрошенном городе).
+  - В JSON-ответе `/api/v1/cis/filter` поле `in_city` формируется динамически под выбранные города вместо захардкоженной константы.
+
 ## [2026-11-27]
 ### Fixed
 - **Приоритет ID Яндекс.Метрики лендинга в виджетах v3 (`core/YApps/Widgets3.php`):**

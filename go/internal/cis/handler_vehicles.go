@@ -93,6 +93,7 @@ func (s *Service) handleVehicles(w http.ResponseWriter, r *http.Request) {
 		typeID = 2
 	}
 	f.TypeID = typeID
+	s.applyCityFilter(&f, r)
 
 	if !s.SanitizeFilter(&f, typeID) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{

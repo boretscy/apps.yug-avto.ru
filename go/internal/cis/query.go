@@ -21,6 +21,8 @@ type VehicleFilter struct {
 	Color         []string `json:"color,omitempty"`
 	Dealership    []int    `json:"dealership,omitempty"`
 	NotDealership []int    `json:"not_dealership,omitempty"`
+	CityDealerships []int  `json:"-"`
+	CityFiltered    bool   `json:"-"`
 	PriceFrom     float64  `json:"price_from,omitempty"`
 	PriceTo       float64  `json:"price_to,omitempty"`
 	YearFrom      int      `json:"year_from,omitempty"`
@@ -135,6 +137,19 @@ func (s *Service) buildConditions(f VehicleFilter) (string, []interface{}) {
 			args = append(args, d)
 		}
 		wheres = append(wheres, fmt.Sprintf("v.dealership_id IN (%s)", strings.Join(placeholders, ",")))
+	}
+
+	if f.CityFiltered {
+		if len(f.CityDealerships) > 0 {
+			placeholders := make([]string, len(f.CityDealerships))
+			for i, d := range f.CityDealerships {
+				placeholders[i] = "?"
+				args = append(args, d)
+			}
+			wheres = append(wheres, fmt.Sprintf("v.dealership_id IN (%s)", strings.Join(placeholders, ",")))
+		} else {
+			wheres = append(wheres, "1 = 0")
+		}
 	}
 
 	if len(f.Transmission) > 0 {
