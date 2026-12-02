@@ -5,52 +5,54 @@ import (
 	"time"
 )
 
-type cacheItem struct {
-	script    string
+type cacheEntry[T any] struct {
+	value     T
 	expiresAt time.Time
 }
 
-type ScriptCache struct {
+// TTLCache потокобезопасный in-memory кэш с TTL
+type TTLCache[T any] struct {
 	mu    sync.RWMutex
-	items map[string]cacheItem
+	items map[string]cacheEntry[T]
 	ttl   time.Duration
+	now   func() time.Time
 }
 
-func NewScriptCache(ttl time.Duration) *ScriptCache {
-	return &ScriptCache{
-		items: make(map[string]cacheItem),
+func NewTTLCache[T any](ttl time.Duration) *TTLCache[T] {
+	return &TTLCache[T]{
+		items: make(map[string]cacheEntry[T]),
 		ttl:   ttl,
+		now:   time.Now,
 	}
 }
 
-func (c *ScriptCache) Get(key string) (string, bool) {
+func (c *TTLCache[T]) Get(key string) (T, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	item, found := c.items[key]
-	if !found {
-		return "", false
+	var zero T
+	entry, ok := c.items[key]
+	if !ok {
+		return zero, false
 	}
-
-	if time.Now().After(item.expiresAt) {
-		return "", false
+	if c.now().After(entry.expiresAt) {
+		return zero, false
 	}
-
-	return item.script, true
+	return entry.value, true
 }
 
-func (c *ScriptCache) Set(key string, script string) {
+func (c *TTLCache[T]) Set(key string, val T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.items[key] = cacheItem{
-		script:    script,
-		expiresAt: time.Now().Add(c.ttl),
+	c.items[key] = cacheEntry[T]{
+		value:     val,
+		expiresAt: c.now().Add(c.ttl),
 	}
 }
 
-func (c *ScriptCache) Clear() {
+func (c *TTLCache[T]) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.items = make(map[string]cacheItem)
+	c.items = make(map[string]cacheEntry[T])
 }

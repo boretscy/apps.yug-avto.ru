@@ -1,15 +1,16 @@
 package widgets
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -17,236 +18,473 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+const (
+	defaultFallbackRecipient = "callcenter@adv.yug-avto.ru"
+
+	defaultColorButtonText      = "#222222"
+	defaultColorButtonHoverText = "#222222"
+	defaultMarginBottom         = "90px"
+	defaultMarginRight          = "60px"
+
+	defaultCBImageBack  = "https://apps.yug-avto.ru/upload/Widgets3/cb_back.svg"
+	defaultCBImageFront = "https://apps.yug-avto.ru/upload/Widgets3/cb_front.png"
+	defaultLGImageBack  = "https://apps.yug-avto.ru/upload/Widgets3/lg_back.svg"
+	defaultLGImageFront = "https://apps.yug-avto.ru/upload/Widgets3/lg_front.png"
+
+	defaultFormTimeout = "10"
+	defaultCBTimeout   = "15"
+	defaultLGTimeout1  = "30"
+	defaultLGTimeout2  = "15"
+)
+
+var (
+	moscowLoc  = mustLoadMoscow()
+	emailRegex = regexp.MustCompile(`(?i)\b([a-z0-9._-]+@[a-z0-9.-]+)\b`)
+)
+
+func mustLoadMoscow() *time.Location {
+	loc, err := time.LoadLocation("Europe/Moscow")
+	if err != nil {
+		return time.FixedZone("MSK", 3*60*60)
+	}
+	return loc
+}
+
+type cachedBundleData struct {
+	site        *Site
+	land        *Land
+	landDCs     []LandDC
+	settings    *WidgetSettings
+	cbCandidate *Widget
+	lgCandidate *Widget
+}
+
 type Service struct {
-	db          *sqlx.DB
-	cache       *ScriptCache
+	store       Store
+	tokenCache  *TTLCache[bool]
+	bundleCache *TTLCache[*cachedBundleData]
 	projectRoot string
 	apiToken    string
+	now         func() time.Time
+	mailSender  func(subject, body string, recipients []string) error
 }
 
 func NewService(db *sqlx.DB, projectRoot string, apiToken string) *Service {
+	return NewServiceWithStore(NewSQLStore(db), projectRoot, apiToken)
+}
+
+func NewServiceWithStore(store Store, projectRoot string, apiToken string) *Service {
 	return &Service{
-		db:          db,
-		cache:       NewScriptCache(5 * time.Minute),
+		store:       store,
+		tokenCache:  NewTTLCache[bool](5 * time.Minute),
+		bundleCache: NewTTLCache[*cachedBundleData](60 * time.Second),
 		projectRoot: projectRoot,
 		apiToken:    apiToken,
+		now:         time.Now,
+		mailSender:  sendMail,
 	}
 }
 
-// GetScript генерирует бандл виджетов для запрошенного URL
-func (s *Service) GetScript(pageURL string) (string, error) {
-	if cached, ok := s.cache.Get(pageURL); ok {
-		return cached, nil
+// ValidateUserToken проверяет токен по yapps_users.public_key с кэшированием
+func (s *Service) ValidateUserToken(token string) bool {
+	if token == "" || s.store == nil {
+		return false
 	}
-
-	u, err := url.Parse(pageURL)
+	if ok, found := s.tokenCache.Get(token); found {
+		return ok
+	}
+	ok, err := s.store.ValidateUserToken(token)
 	if err != nil {
+		return false
+	}
+	s.tokenCache.Set(token, ok)
+	return ok
+}
+
+// GetScript генерирует бандл виджетов для запрошенного URL.
+// apiURL должен указывать на endpoint статистики текущего хоста (например, https://host/api/v1/widgets/stat?token=...).
+func (s *Service) GetScript(pageURL string, apiURL string) (string, error) {
+	if pageURL == "" {
+		return "", nil
+	}
+	if _, err := url.Parse(pageURL); err != nil {
 		return "", fmt.Errorf("invalid page url: %w", err)
 	}
 
-	host := u.Host
-	if host == "" {
-		host = pageURL
+	data, err := s.getOrLoadBundleData(pageURL)
+	if err != nil {
+		return "", err
+	}
+	if data == nil || data.settings == nil || data.settings.Active == 0 {
+		return "", nil
 	}
 
-	// 1. Определение сайта / лендинга
-	siteID, site, land, err := s.resolveSite(host, pageURL)
-	if err != nil || siteID == 0 {
-		return "// yapps widgets: site not found for " + host, nil
+	st := data.settings
+	land := data.land
+	landDCs := data.landDCs
+
+	// Гейт лендинга: должен быть включён хотя бы один из use_lg, use_cb, use_nv, use_av
+	if land != nil && land.UseLG == 0 && land.UseCB == 0 && land.UseNV == 0 && land.UseAV == 0 {
+		return "", nil
 	}
 
-	// 2. Получение настроек виджета для сайта
-	settings, err := s.getSettingsBySiteID(siteID)
-	if err != nil || settings == nil || settings.Active == 0 {
-		return "// yapps widgets: inactive for site " + strconv.Itoa(siteID), nil
+	now := s.now()
+
+	// Проверка временного отключения по графику (Shutdown) — не кэшируется
+	if shutdown, err := s.store.IsShutdown(st.SiteID, now.Unix()); err == nil && shutdown {
+		return "", nil
 	}
 
-	// Проверка правила отключения для лендинга
-	if land != nil && (land.UseCB == 0 && land.UseLG == 0 && land.UseNV == 0 && land.UseCIS == 0) {
-		return "// yapps widgets: land disabled", nil
+	// Независимые флаги активности на лендинге vs сайте
+	useCBFlag := st.UseCB != 0
+	useLGFlag := st.UseLG != 0
+	useNVFlag := st.UseNV != 0
+	useCISFlag := st.UseCIS != 0
+	if land != nil {
+		useCBFlag = land.UseCB != 0
+		useLGFlag = land.UseLG != 0
+		useNVFlag = land.UseNV != 0
+		useCISFlag = land.UseAV != 0
 	}
 
-	// 3. Проверка временного отключения по графику (Shutdown)
-	if s.isShutdown(siteID) {
-		return "// yapps widgets: shutdown active", nil
-	}
-
-	// 4. Подбор активного виджета CallBack (CB)
+	// 1. CB: только в рабочее время 08:00–20:00 Europe/Moscow
 	var cbWidget *Widget
-	if settings.UseCB == 1 && (land == nil || land.UseCB == 1) {
-		if s.isCBWorkTime() {
-			cbWidget = s.selectWidget(siteID, 1, pageURL)
+	if useCBFlag && isCBWorkTime(now) {
+		cbWidget = data.cbCandidate
+	}
+
+	// 2. LG: проверка живого таймера lg_timer
+	var lgWidget *Widget
+	if useLGFlag && data.lgCandidate != nil {
+		if data.lgCandidate.LGTimerUse == 0 || data.lgCandidate.LGTimer > now.Unix() {
+			lgWidget = data.lgCandidate
 		}
 	}
 
-	// 5. Подбор активного виджета LeadGen (LG)
-	var lgWidget *Widget
-	if settings.UseLG == 1 && (land == nil || land.UseLG == 1) {
-		lgCandidate := s.selectWidget(siteID, 2, pageURL)
-		if lgCandidate != nil {
-			if lgCandidate.LGTimerUse == 0 || lgCandidate.LGTimer > time.Now().Unix() {
-				lgWidget = lgCandidate
+	// 3. NV: на лендинге строго при len(landDCs) == 1 с координатами; на сайте — из settings
+	nvLat, nvLon := "", ""
+	if useNVFlag {
+		if land != nil {
+			if len(landDCs) == 1 {
+				lat := strings.TrimSpace(landDCs[0].CoordsLat)
+				lon := strings.TrimSpace(landDCs[0].CoordsLon)
+				if lat != "" && lon != "" {
+					nvLat, nvLon = lat, lon
+				}
+			}
+		} else {
+			lat := strings.TrimSpace(st.NVCoordsLat)
+			lon := strings.TrimSpace(st.NVCoordsLon)
+			if lat != "" && lon != "" {
+				nvLat, nvLon = lat, lon
 			}
 		}
 	}
+	hasNV := nvLat != "" && nvLon != ""
 
-	// 6. Подбор NV и CIS
-	useNV := settings.UseNV == 1 && (land == nil || land.UseNV == 1)
-	useCIS := settings.UseCIS == 1 && (land == nil || land.UseCIS == 1)
+	// 4. CIS: на лендинге цепочка land.cis_link -> landDCs[0].cis_link (если 1 ДЦ) -> settings.cis_link
+	cisLink := ""
+	if useCISFlag {
+		if land != nil {
+			cisLink = strings.TrimSpace(land.CISLink)
+			if cisLink == "" && len(landDCs) == 1 {
+				cisLink = strings.TrimSpace(landDCs[0].CISLink)
+			}
+			if cisLink == "" {
+				cisLink = strings.TrimSpace(st.CISLink)
+			}
+		} else {
+			cisLink = strings.TrimSpace(st.CISLink)
+		}
+	}
+	hasCIS := cisLink != ""
 
-	if cbWidget == nil && lgWidget == nil && !useNV && !useCIS {
-		return "// yapps widgets: no active widgets", nil
+	// Если ни одна из 4 кнопок не активна — возвращаем пустую строку
+	if cbWidget == nil && lgWidget == nil && !hasNV && !hasCIS {
+		return "", nil
 	}
 
-	// Обновление настроек Calltouch из лендинга при наличии
+	// Копируем Site, чтобы переопределения лендинга не мутировали кэш
+	var siteCopy Site
+	if data.site != nil {
+		siteCopy = *data.site
+	}
 	if land != nil {
 		if land.CalltouchID != "" {
-			site.CalltouchID = land.CalltouchID
+			if land.CalltouchID != siteCopy.CalltouchID {
+				siteCopy.CalltouchSess = ""
+			}
+			siteCopy.CalltouchID = land.CalltouchID
+			if land.CalltouchSess != "" {
+				siteCopy.CalltouchSess = land.CalltouchSess
+			}
 		}
-		if land.CalltouchSess != "" {
-			site.CalltouchSess = land.CalltouchSess
+		if land.YandexID != "" {
+			siteCopy.YandexID = land.YandexID
 		}
 	}
 
-	// 7. Сборка CSS, HTML и JS
-	cssContent := s.buildCSS(settings)
-	htmlContent := s.buildHTML(settings, site, cbWidget, lgWidget, useNV, useCIS, land)
-	script := s.buildJS(settings, site, cbWidget, lgWidget, htmlContent, cssContent)
+	if apiURL == "" {
+		apiURL = "/api/v1/widgets/stat?token=" + url.QueryEscape(s.apiToken)
+	}
 
-	s.cache.Set(pageURL, script)
+	cssContent := s.buildCSS(st)
+	htmlContent := s.buildHTML(st, cbWidget, lgWidget, nvLat, nvLon, cisLink, now)
+	script := s.buildJS(st, &siteCopy, cbWidget, lgWidget, htmlContent, cssContent, apiURL)
 
 	return script, nil
 }
 
-func (s *Service) resolveSite(host string, rawURL string) (int, *Site, *Land, error) {
-	cleanHostURL := "https://" + host + "/"
-
-	// Попытка 1: Проверка таблицы лендингов yapps_app_lands
-	var land Land
-	err := s.db.Get(&land, "SELECT id, url, site_id, calltouch_id, calltouch_sess, use_cb, use_lg, use_nv, use_cis, use_av FROM yapps_app_lands WHERE url = ? OR url = ? LIMIT 1", cleanHostURL, "http://"+host+"/")
-	if err == nil && land.ID > 0 {
-		var site Site
-		if err := s.db.Get(&site, "SELECT id, url, ru_name, yandex_id, calltouch_id, calltouch_sess FROM yapps_sites WHERE id = ? LIMIT 1", land.SiteID); err == nil {
-			return site.ID, &site, &land, nil
-		}
+func (s *Service) getOrLoadBundleData(pageURL string) (*cachedBundleData, error) {
+	if cached, ok := s.bundleCache.Get(pageURL); ok {
+		return cached, nil
 	}
 
-	// Попытка 2: Проверка сайтов yapps_sites по полю url (хосту)
-	var site Site
-	err = s.db.Get(&site, "SELECT id, url, ru_name, yandex_id, calltouch_id, calltouch_sess FROM yapps_sites WHERE url = ? OR url = ? LIMIT 1", host, cleanHostURL)
-	if err == nil && site.ID > 0 {
-		return site.ID, &site, nil, nil
-	}
-
-	// Попытка 3: Проверка шоурумов yapps_showrooms
-	var showroom Showroom
-	err = s.db.Get(&showroom, "SELECT id, url, site_id FROM yapps_showrooms WHERE url = ? OR url = ? LIMIT 1", cleanHostURL, rawURL)
-	if err == nil && showroom.SiteID > 0 {
-		if err := s.db.Get(&site, "SELECT id, url, ru_name, yandex_id, calltouch_id, calltouch_sess FROM yapps_sites WHERE id = ? LIMIT 1", showroom.SiteID); err == nil {
-			return site.ID, &site, nil, nil
-		}
-	}
-
-	return 0, nil, nil, fmt.Errorf("site not found")
-}
-
-func (s *Service) getSettingsBySiteID(siteID int) (*WidgetSettings, error) {
-	var st WidgetSettings
-	err := s.db.Get(&st, "SELECT * FROM yapps_app_widgets_v3_settings WHERE site_id = ? LIMIT 1", siteID)
+	ctx, err := s.resolveLandingContext(pageURL)
 	if err != nil {
 		return nil, err
 	}
-	return &st, nil
-}
 
-func (s *Service) isShutdown(siteID int) bool {
-	var count int
-	now := time.Now().Unix()
-	err := s.db.Get(&count, "SELECT COUNT(*) FROM yapps_app_widgets_shutdowns WHERE site_id = ? AND start <= ? AND end >= ?", siteID, now, now)
-	return err == nil && count > 0
-}
-
-func (s *Service) isCBWorkTime() bool {
-	now := time.Now()
-	hour := now.Hour()
-	return hour >= 8 && hour < 20
-}
-
-func (s *Service) selectWidget(siteID int, typeID int, pageURL string) *Widget {
-	parsedURL, _ := url.Parse(pageURL)
-	reqPath := "/"
-	if parsedURL != nil && parsedURL.Path != "" {
-		reqPath = parsedURL.Path
+	settings, site, err := s.resolveSettingsAndSite(pageURL, ctx.land)
+	if err != nil {
+		return nil, err
+	}
+	if settings == nil {
+		data := &cachedBundleData{}
+		s.bundleCache.Set(pageURL, data)
+		return data, nil
 	}
 
-	// Поиск совпадающих widget_id по url
-	var widgetIDs []int
-	err := s.db.Select(&widgetIDs, "SELECT widget_id FROM yapps_app_widgets_v3_urls WHERE value = ? OR value = ?", reqPath, pageURL)
-	if err != nil || len(widgetIDs) == 0 {
-		_ = s.db.Select(&widgetIDs, "SELECT widget_id FROM yapps_app_widgets_v3_urls WHERE value = '/'")
+	isLand := ctx.land != nil
+	cbCandidate := s.selectWidgetMatch(settings.SiteID, 1, pageURL, isLand)
+	lgCandidate := s.selectWidgetMatch(settings.SiteID, 2, pageURL, isLand)
+
+	data := &cachedBundleData{
+		site:        site,
+		land:        ctx.land,
+		landDCs:     ctx.dcs,
+		settings:    settings,
+		cbCandidate: cbCandidate,
+		lgCandidate: lgCandidate,
+	}
+	s.bundleCache.Set(pageURL, data)
+	return data, nil
+}
+
+type landingContext struct {
+	host string
+	land *Land
+	dcs  []LandDC
+}
+
+func (s *Service) resolveLandingContext(rawURL string) (*landingContext, error) {
+	u, _ := url.Parse(rawURL)
+	host := ""
+	if u != nil {
+		host = u.Host
 	}
 
-	var w Widget
-	query := "SELECT * FROM yapps_app_widgets_v3 WHERE site_id = ? AND active = 1 AND type_id = ?"
-	args := []interface{}{siteID, typeID}
+	var land *Land
+	var err error
+	if hostPath := parseHostPathLink(rawURL); hostPath != "" {
+		land, err = s.store.FindLandByURL(hostPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if land == nil && host != "" {
+		land, err = s.store.FindLandByURL("https://" + host + "/")
+		if err != nil {
+			return nil, err
+		}
+	}
 
-	if len(widgetIDs) > 0 {
-		q, inArgs, err := sqlx.In(query+" AND id IN (?) ORDER BY id DESC LIMIT 1", siteID, typeID, widgetIDs)
-		if err == nil {
-			err = s.db.Get(&w, s.db.Rebind(q), inArgs...)
-			if err == nil && w.ID > 0 {
-				s.loadWidgetDetails(&w)
-				return &w
+	var dcs []LandDC
+	if land != nil && land.ID > 0 {
+		dcs, err = s.store.GetActiveLandDCs(land.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return &landingContext{
+		host: host,
+		land: land,
+		dcs:  dcs,
+	}, nil
+}
+
+func (s *Service) resolveSettingsAndSite(pageURL string, land *Land) (*WidgetSettings, *Site, error) {
+	var site *Site
+	var err error
+
+	if land != nil && land.SiteID > 0 {
+		site, err = s.store.GetSiteByID(land.SiteID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if site != nil && site.URL != "" {
+			if siteByURL, err := s.store.FindSiteByURL(site.URL); err == nil && siteByURL != nil {
+				site = siteByURL
+			}
+		}
+	} else {
+		hostLink := parseHostLink(pageURL)
+		u, _ := url.Parse(pageURL)
+		host := ""
+		if u != nil {
+			host = u.Host
+		}
+		candidates := make([]string, 0, 2)
+		if hostLink != "" {
+			candidates = append(candidates, hostLink)
+		}
+		if host != "" && host != hostLink {
+			candidates = append(candidates, host)
+		}
+		if len(candidates) > 0 {
+			site, err = s.store.FindSiteByURL(candidates...)
+			if err != nil {
+				return nil, nil, err
 			}
 		}
 	}
 
-	// Фоллбек без ограничения по URL
-	err = s.db.Get(&w, query+" ORDER BY id DESC LIMIT 1", args...)
-	if err == nil && w.ID > 0 {
-		s.loadWidgetDetails(&w)
-		return &w
+	var settings *WidgetSettings
+	if site != nil && site.ID > 0 {
+		settings, err = s.store.GetSettingsBySiteID(site.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	// Fallback через yapps_showrooms по parseHostLink
+	if settings == nil {
+		if hostLink := parseHostLink(pageURL); hostLink != "" {
+			showroomSiteID, err := s.store.FindShowroomSiteID(hostLink)
+			if err != nil {
+				return nil, nil, err
+			}
+			if showroomSiteID > 0 {
+				settings, err = s.store.GetSettingsBySiteID(showroomSiteID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if site == nil {
+					site, err = s.store.GetSiteByID(showroomSiteID)
+					if err != nil {
+						return nil, nil, err
+					}
+				}
+			}
+		}
+	}
+
+	return settings, site, nil
+}
+
+func (s *Service) selectWidgetMatch(siteID int, typeID int, pageURL string, isLand bool) *Widget {
+	if siteID <= 0 {
+		return nil
+	}
+
+	var parsedURL string
+	if isLand {
+		parsedURL = parseHostLink(pageURL)
+	} else {
+		parsedURL = parseWidgetURL(pageURL)
+	}
+
+	if parsedURL != "" {
+		if w, err := s.store.FindWidgetByURL(siteID, typeID, parsedURL); err == nil && w != nil {
+			return w
+		}
+	}
+
+	if w, err := s.store.FindWidgetByURL(siteID, typeID, "/"); err == nil && w != nil {
+		return w
+	}
+
+	// Fallback без URL только для CB (type_id = 1)
+	if typeID == 1 {
+		if w, err := s.store.FindLatestWidgetByType(siteID, 1); err == nil && w != nil {
+			return w
+		}
 	}
 
 	return nil
 }
 
-func (s *Service) loadWidgetDetails(w *Widget) {
-	_ = s.db.Select(&w.Recipients, "SELECT recipient FROM yapps_app_widgets_v3_recipients WHERE widget_id = ?", w.ID)
-	_ = s.db.Select(&w.URL, "SELECT value FROM yapps_app_widgets_v3_urls WHERE widget_id = ?", w.ID)
+func isCBWorkTime(now time.Time) bool {
+	msk := now.In(moscowLoc)
+	start := time.Date(msk.Year(), msk.Month(), msk.Day(), 8, 0, 0, 0, moscowLoc)
+	end := time.Date(msk.Year(), msk.Month(), msk.Day(), 20, 0, 0, 0, moscowLoc)
+	return !msk.Before(start) && !msk.After(end)
 }
 
-// PushStat обрабатывает отправку формы виджета
+// PushStat обрабатывает отправку формы виджета (без серверного дублирования Calltouch)
 func (s *Service) PushStat(p StatPayload, clientIP string) error {
-	// 1. Получение получателей почты
-	recipients := s.getWidgetRecipients(p.ID)
-
-	// 2. Формирование темы и тела письма
-	var siteName string
-	var siteID int
+	var widget *Widget
 	if p.ID > 0 {
-		_ = s.db.Get(&siteID, "SELECT site_id FROM yapps_app_widgets_v3 WHERE id = ?", p.ID)
-		if siteID > 0 {
-			_ = s.db.Get(&siteName, "SELECT ru_name FROM yapps_sites WHERE id = ?", siteID)
+		widget, _ = s.store.GetWidgetByID(p.ID)
+	}
+
+	var ctx *landingContext
+	if p.Source != "" {
+		ctx, _ = s.resolveLandingContext(p.Source)
+	}
+	var land *Land
+	var landDCs []LandDC
+	if ctx != nil {
+		land = ctx.land
+		landDCs = ctx.dcs
+	}
+
+	var siteID int
+	if widget != nil && widget.SiteID > 0 {
+		siteID = widget.SiteID
+	} else if land != nil && land.SiteID > 0 {
+		siteID = land.SiteID
+	}
+
+	var siteName string
+	if siteID > 0 {
+		if site, err := s.store.GetSiteByID(siteID); err == nil && site != nil {
+			siteName = site.RuName
 		}
 	}
-	if siteName == "" {
-		siteName = "Юг-Авто"
+
+	recipients := s.resolveRecipients(p.Source, widget, land, landDCs)
+
+	var headerTitle string
+	if land != nil {
+		dcLabel := ""
+		if len(landDCs) == 1 && landDCs[0].RuName != "" {
+			dcLabel = " (" + landDCs[0].RuName + ")"
+		}
+		landName := land.RuName
+		if landName == "" {
+			landName = siteName
+		}
+		headerTitle = fmt.Sprintf("Лендинг: %s%s. %s", landName, dcLabel, p.EventName)
+	} else {
+		headerTitle = fmt.Sprintf("Сайт: %s. %s", siteName, p.EventName)
 	}
 
-	subject := fmt.Sprintf("Сайт: %s. %s", siteName, p.EventName)
 	var body strings.Builder
-	body.WriteString(fmt.Sprintf("<h3>Сайт: %s. %s</h3>", siteName, p.EventName))
+	body.WriteString(fmt.Sprintf("<h3>%s</h3>", headerTitle))
 	if p.WidgetFormName != "" {
 		body.WriteString(fmt.Sprintf("Имя: %s<br />", p.WidgetFormName))
 	}
 	phoneFormatted := formatPhoneOut(p.WidgetFormPhone)
 	body.WriteString(fmt.Sprintf("Телефон: %s<br />", phoneFormatted))
-	timeStr := "Сейчас"
-	if p.WidgetFormTime != "" && p.WidgetFormTime != "now" {
-		timeStr = p.WidgetFormTime
+	if p.WidgetFormTime != "" {
+		timeStr := "Сейчас"
+		if p.WidgetFormTime != "now" {
+			timeStr = p.WidgetFormTime
+		}
+		body.WriteString(fmt.Sprintf("Время звонка: %s<br />", timeStr))
 	}
-	body.WriteString(fmt.Sprintf("Время звонка: %s<br />", timeStr))
 	body.WriteString("<br /><br />")
 	title := p.SourceTitle
 	if title == "" {
@@ -254,33 +492,53 @@ func (s *Service) PushStat(p StatPayload, clientIP string) error {
 	}
 	body.WriteString(fmt.Sprintf("Страница-источник: <a href=\"%s\" target=\"_blank\">%s</a>", p.Source, title))
 
-	// 3. Отправка письма через /usr/sbin/sendmail (с разделителями CRLF \r\n)
-	if len(recipients) > 0 {
-		if err := sendMail(subject, body.String(), recipients); err != nil {
+	if len(recipients) > 0 && s.mailSender != nil {
+		if err := s.mailSender(headerTitle, body.String(), recipients); err != nil {
 			log.Printf("[widgets] sendmail error: %v", err)
 		}
 	}
 
-	// 4. Запись лога в JSON
 	s.logForm(p)
-
-	// 5. Серверная асинхронная регистрация в Calltouch
-	if p.CTSiteID != "" && p.WidgetFormPhone != "" {
-		go s.sendCalltouch(p)
-	}
-
 	return nil
 }
 
-func (s *Service) getWidgetRecipients(widgetID int) []string {
-	var recs []string
-	if widgetID > 0 {
-		_ = s.db.Select(&recs, "SELECT recipient FROM yapps_app_widgets_v3_recipients WHERE widget_id = ?", widgetID)
+func (s *Service) resolveRecipients(sourceURL string, widget *Widget, land *Land, landDCs []LandDC) []string {
+	var recipients []string
+
+	if land != nil {
+		parsedLandURL := parseHostLink(sourceURL)
+		isPersonalWidget := false
+		if widget != nil && widget.ID > 0 && parsedLandURL != "" {
+			if bound, err := s.store.IsWidgetBoundToURL(widget.ID, parsedLandURL); err == nil && bound {
+				isPersonalWidget = true
+			}
+		}
+
+		if isPersonalWidget && len(widget.Recipients) > 0 {
+			recipients = append(recipients, widget.Recipients...)
+		}
+		if len(recipients) == 0 && land.Recipients != "" {
+			recipients = append(recipients, findEmails(land.Recipients)...)
+		}
+		if len(recipients) == 0 && len(landDCs) > 0 {
+			for _, dc := range landDCs {
+				if dc.Recipients != "" {
+					recipients = append(recipients, findEmails(dc.Recipients)...)
+				}
+			}
+		}
+		if len(recipients) == 0 && widget != nil && len(widget.Recipients) > 0 {
+			recipients = append(recipients, widget.Recipients...)
+		}
+	} else if widget != nil && len(widget.Recipients) > 0 {
+		recipients = append(recipients, widget.Recipients...)
 	}
-	if len(recs) == 0 {
-		recs = []string{"widgets@apps.yug-avto.ru"}
+
+	if len(recipients) == 0 {
+		recipients = []string{defaultFallbackRecipient}
 	}
-	return recs
+
+	return uniqueNonEmptyStrings(recipients)
 }
 
 func sendMail(subject, body string, recipients []string) error {
@@ -305,7 +563,10 @@ func sendMail(subject, body string, recipients []string) error {
 }
 
 func (s *Service) logForm(p StatPayload) {
-	now := time.Now()
+	if s.projectRoot == "" {
+		return
+	}
+	now := s.now()
 	dir := filepath.Join(s.projectRoot, "core", "YApps", "Logs", "Widgets3", now.Format("2006"), now.Format("01"))
 	_ = os.MkdirAll(dir, 0755)
 
@@ -332,31 +593,83 @@ func (s *Service) logForm(p StatPayload) {
 	}
 }
 
-func (s *Service) sendCalltouch(p StatPayload) {
-	apiURL := fmt.Sprintf("https://api.calltouch.ru/calls-service/RestAPI/requests/%s/register/", p.CTSiteID)
-	data := url.Values{}
-	data.Set("fio", p.WidgetFormName)
-	data.Set("phoneNumber", formatDigitsOnly(p.WidgetFormPhone))
-	data.Set("subject", "Форма виджета "+p.EventName)
-	data.Set("requestUrl", p.Source)
-	if p.CTSessionID != "" {
-		data.Set("sessionId", p.CTSessionID)
-	}
+// URL-хелперы (совместимые с PHP Helper::parseHostLink / parseHostPathLink / parseWidgetURL)
 
-	// Использование http.Client с таймаутом 10с для предотвращения утечки горутин
-	client := &http.Client{
-		Timeout: 10 * time.Second,
+func parseHostLink(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
 	}
-	resp, err := client.PostForm(apiURL, data)
-	if err == nil && resp != nil {
-		_ = resp.Body.Close()
+	scheme := u.Scheme
+	if scheme == "" {
+		scheme = "https"
 	}
+	return scheme + "://" + u.Host + "/"
+}
+
+func parseHostPathLink(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := u.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + u.Host + u.Path
+}
+
+func parseWidgetURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if u.Path == "" || u.Path == "/" {
+		return "/"
+	}
+	scheme := u.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	return scheme + "://" + u.Host + u.Path
+}
+
+func findEmails(text string) []string {
+	return emailRegex.FindAllString(text, -1)
+}
+
+func uniqueNonEmptyStrings(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if _, ok := seen[item]; ok {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
 }
 
 func formatPhoneOut(p string) string {
 	digits := formatDigitsOnly(p)
-	if len(digits) == 11 && (digits[0] == '7' || digits[0] == '8') {
-		return fmt.Sprintf("+7 (%s) %s-%s-%s", digits[1:4], digits[4:7], digits[7:9], digits[9:11])
+	if len(digits) > 11 {
+		digits = digits[:11]
+	}
+	if len(digits) == 10 {
+		digits = "7" + digits
+	} else if len(digits) == 7 {
+		digits = "7861" + digits
+	} else if len(digits) == 11 && digits[0] == '8' {
+		digits = "7" + digits[1:]
+	}
+
+	if len(digits) == 11 {
+		return fmt.Sprintf("+%s (%s) %s-%s-%s", digits[0:1], digits[1:4], digits[4:7], digits[7:9], digits[9:11])
 	}
 	return p
 }
@@ -373,12 +686,12 @@ func formatDigitsOnly(s string) string {
 
 func getWord(q int, flag string) string {
 	res := map[string][]string{
-		"d":    {"день", "дня", "дней"},
-		"h":    {"час", "часа", "часов"},
-		"m":    {"минута", "минуты", "минут"},
-		"s":    {"секунда", "секунды", "секунд"},
-		"a":    {"автомобиль", "автомобиля", "автомобилей"},
-		"hot":  {"горячее предложение", "горячих предложения", "горячих предложений"},
+		"d":     {"день", "дня", "дней"},
+		"h":     {"час", "часа", "часов"},
+		"m":     {"минута", "минуты", "минут"},
+		"s":     {"секунда", "секунды", "секунд"},
+		"a":     {"автомобиль", "автомобиля", "автомобилей"},
+		"hot":   {"горячее предложение", "горячих предложения", "горячих предложений"},
 		"offer": {"предложение", "предложения", "предложений"},
 	}
 
@@ -413,8 +726,14 @@ func hexToRgb(hex string) string {
 	return fmt.Sprintf("%d,%d,%d", r, g, b)
 }
 
-func escapeDoubleQuotes(s string) string {
-	return strings.ReplaceAll(s, "\"", "\\\"")
+func jsonMarshalNoEscape(v any) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "\"\""
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
 }
 
 func (s *Service) readHtmlFile(path string) string {
@@ -441,7 +760,6 @@ func (s *Service) buildCSS(st *WidgetSettings) string {
 	}
 	css := string(data)
 
-	// Замены цветов в CSS
 	css = strings.ReplaceAll(css, "%% COLOR_BG %%", st.ColorWidgetBG)
 	css = strings.ReplaceAll(css, "%% COLOR_TEXT %%", st.ColorWidgetText)
 	css = strings.ReplaceAll(css, "%% COLOR_ICON_LIGHT %%", st.ColorIconLight)
@@ -458,16 +776,15 @@ func (s *Service) buildCSS(st *WidgetSettings) string {
 
 	btnText := st.ColorWidgetButtonText
 	if btnText == "" {
-		btnText = "#ffffff"
+		btnText = defaultColorButtonText
 	}
 	css = strings.ReplaceAll(css, "%% COLOR_BUTTON_TEXT %%", btnText)
 
-	btnHover := st.ColorWidgetButtonHover
-	css = strings.ReplaceAll(css, "%% COLOR_BUTTON_HOVER %%", btnHover)
+	css = strings.ReplaceAll(css, "%% COLOR_BUTTON_HOVER %%", st.ColorWidgetButtonHover)
 
 	btnHoverText := st.ColorWidgetButtonHoverTx
 	if btnHoverText == "" {
-		btnHoverText = "#ffffff"
+		btnHoverText = defaultColorButtonHoverText
 	}
 	css = strings.ReplaceAll(css, "%% COLOR_BUTTON_HOVER_TEXT %%", btnHoverText)
 
@@ -478,17 +795,16 @@ func (s *Service) buildCSS(st *WidgetSettings) string {
 
 	mBottom := st.MarginBottom
 	if mBottom == "" {
-		mBottom = "20px"
+		mBottom = defaultMarginBottom
 	}
 	css = strings.ReplaceAll(css, "%% MARGIN_BOTTOM %%", mBottom)
 
 	mRight := st.MarginRight
 	if mRight == "" {
-		mRight = "20px"
+		mRight = defaultMarginRight
 	}
 	css = strings.ReplaceAll(css, "%% MARGIN_RIGHT %%", mRight)
 
-	// Подключение кастомных AddStyles CSS
 	addStylesCSSPath := filepath.Join(s.projectRoot, "upload", "Widgets3", "AddStyles", strconv.Itoa(st.SiteID)+".css")
 	if data, err := os.ReadFile(addStylesCSSPath); err == nil {
 		css += "\n" + string(data)
@@ -497,64 +813,63 @@ func (s *Service) buildCSS(st *WidgetSettings) string {
 	return css
 }
 
-func (s *Service) buildHTML(st *WidgetSettings, site *Site, cb *Widget, lg *Widget, useNV, useCIS bool, land *Land) string {
+func (s *Service) buildHTML(st *WidgetSettings, cb *Widget, lg *Widget, nvLat, nvLon, cisLink string, now time.Time) string {
 	mainHtml := s.readMainHtml()
 	if mainHtml == "" {
 		return ""
 	}
 
-	// 1. Кнопки
 	btnCB := ""
-	if cb != nil && st.UseCB == 1 && (land == nil || land.UseCB == 1) {
+	if cb != nil {
 		btnCB = s.readHtmlFile("Buttons/CB.html")
 		btnCB = strings.ReplaceAll(btnCB, "%% CLUE %%", st.CBClue)
 	}
 
 	btnLG := ""
-	if lg != nil && st.UseLG == 1 && (land == nil || land.UseLG == 1) {
+	if lg != nil {
 		btnLG = s.readHtmlFile("Buttons/LG.html")
 		btnLG = strings.ReplaceAll(btnLG, "%% CLUE %%", st.LGClue)
 	}
 
 	btnNV := ""
-	if useNV && (land == nil || land.UseNV == 1) {
+	if nvLat != "" && nvLon != "" {
 		btnNV = s.readHtmlFile("Buttons/NV.html")
-		btnNV = strings.ReplaceAll(btnNV, "%% COORDS_LON %%", st.NVCoordsLon)
-		btnNV = strings.ReplaceAll(btnNV, "%% COORDS_LAT %%", st.NVCoordsLat)
+		btnNV = strings.ReplaceAll(btnNV, "%% COORDS_LON %%", nvLon)
+		btnNV = strings.ReplaceAll(btnNV, "%% COORDS_LAT %%", nvLat)
 		btnNV = strings.ReplaceAll(btnNV, "%% CLUE %%", st.NVClue)
 	}
 
 	btnCIS := ""
-	useAV := true
-	if land != nil && land.UseAV == 0 {
-		useAV = false
-	}
-	if useCIS && useAV {
+	if cisLink != "" {
 		btnCIS = s.readHtmlFile("Buttons/CIS.html")
-		btnCIS = strings.ReplaceAll(btnCIS, "%% CIS_LINK %%", st.CISLink)
+		btnCIS = strings.ReplaceAll(btnCIS, "%% CIS_LINK %%", cisLink)
 		btnCIS = strings.ReplaceAll(btnCIS, "%% CLUE %%", st.CISClue)
 	}
 
-	// 2. Виджеты (формы)
+	termCheckedAttr := ""
+	if st.TermChecked != 0 {
+		termCheckedAttr = "checked"
+	}
+
 	widgetCB := ""
-	if cb != nil && st.UseCB == 1 && (land == nil || land.UseCB == 1) {
+	if cb != nil {
 		widgetCB = s.readHtmlFile("CB.html")
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_ID %%", strconv.Itoa(cb.ID))
-		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TITLE %%", escapeDoubleQuotes(cb.CBTitle))
-		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TEXT %%", escapeDoubleQuotes(cb.CBText))
+		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TITLE %%", cb.CBTitle)
+		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TEXT %%", cb.CBText)
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_BUTTON %%", cb.CBButtonText)
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_FORM_SUCCESS %%", st.FormSuccess)
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_FORM_ERROR %%", st.FormError)
 
 		cbImgBack := cb.CBImageBack
 		if cbImgBack == "" {
-			cbImgBack = "/upload/Widgets3/cb_back.svg"
+			cbImgBack = defaultCBImageBack
 		}
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_IMAGE_BACK %%", cbImgBack)
 
 		cbImgFront := cb.CBImageFront
 		if cbImgFront == "" {
-			cbImgFront = "/upload/Widgets3/cb_front.png"
+			cbImgFront = defaultCBImageFront
 		}
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_IMAGE_FRONT %%", cbImgFront)
 
@@ -569,33 +884,48 @@ func (s *Service) buildHTML(st *WidgetSettings, site *Site, cb *Widget, lg *Widg
 			termComm = st.TermCommunications
 		}
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TERM_COMMUNICATIONS %%", termComm)
+		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_TERM_CHECKED %%", termCheckedAttr)
 
-		// Генерация %% WIDGET_HOUR_OPTIONS %%
 		hourOpts := strings.Builder{}
-		currHour := time.Now().Hour()
+		currHour := now.In(moscowLoc).Hour()
 		for i := currHour; i < 20; i++ {
 			sel := ""
 			if i == currHour {
 				sel = "selected"
 			}
-			hourOpts.WriteString(fmt.Sprintf("<option value='%02d' %s>%02d</option>", i, sel, i))
+			hourOpts.WriteString(fmt.Sprintf("<option value='%d' %s>%d</option>", i, sel, i))
 		}
 		widgetCB = strings.ReplaceAll(widgetCB, "%% WIDGET_HOUR_OPTIONS %%", hourOpts.String())
 	}
 
 	widgetLG := ""
-	if lg != nil && st.UseLG == 1 && (land == nil || land.UseLG == 1) {
+	if lg != nil {
 		widgetLG = s.readHtmlFile("LG.html")
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_ID %%", strconv.Itoa(lg.ID))
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TITLE %%", escapeDoubleQuotes(lg.LGTitle))
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_SUBTITLE %%", escapeDoubleQuotes(lg.LGSubtitle))
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TEXT %%", escapeDoubleQuotes(lg.LGText))
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TITLE %%", lg.LGTitle)
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_SUBTITLE %%", lg.LGSubtitle)
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TEXT %%", lg.LGText)
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_BUTTON %%", lg.LGButtonText)
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_FORM_SUCCESS %%", st.FormSuccess)
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_FORM_ERROR %%", st.FormError)
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_MARKING %%", escapeDoubleQuotes(lg.LGMarking))
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_IMAGE_BACK %%", lg.LGImageBack)
-		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_IMAGE_FRONT %%", lg.LGImageFront)
+
+		marking := ""
+		if lg.LGMarking != "" {
+			marking = "Реклама. " + lg.LGMarking
+		}
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_MARKING %%", marking)
+
+		lgImgBack := lg.LGImageBack
+		if lgImgBack == "" {
+			lgImgBack = defaultLGImageBack
+		}
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_IMAGE_BACK %%", lgImgBack)
+
+		lgImgFront := lg.LGImageFront
+		if lgImgFront == "" {
+			lgImgFront = defaultLGImageFront
+		}
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_IMAGE_FRONT %%", lgImgFront)
 
 		termPers := lg.TermPersonal
 		if termPers == "" {
@@ -608,12 +938,12 @@ func (s *Service) buildHTML(st *WidgetSettings, site *Site, cb *Widget, lg *Widg
 			termComm = st.TermCommunications
 		}
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TERM_COMMUNICATIONS %%", termComm)
+		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TERM_CHECKED %%", termCheckedAttr)
 
-		// Таймер %% WIDGET_TIMER %%
 		timerHTML := ""
-		if lg.LGTimerUse == 1 {
+		if lg.LGTimerUse != 0 {
 			timerHTML = s.readHtmlFile("Widgets/Timer.html")
-			diff := lg.LGTimer - time.Now().Unix()
+			diff := lg.LGTimer - now.Unix()
 			if diff < 0 {
 				diff = 0
 			}
@@ -635,7 +965,6 @@ func (s *Service) buildHTML(st *WidgetSettings, site *Site, cb *Widget, lg *Widg
 		widgetLG = strings.ReplaceAll(widgetLG, "%% WIDGET_TIMER %%", timerHTML)
 	}
 
-	// 3. Сборка общего HTML-контейнера
 	mainHtml = strings.ReplaceAll(mainHtml, "%% BUTTON_LG %%", btnLG)
 	mainHtml = strings.ReplaceAll(mainHtml, "%% BUTTON_NV %%", btnNV)
 	mainHtml = strings.ReplaceAll(mainHtml, "%% BUTTON_CIS %%", btnCIS)
@@ -646,7 +975,7 @@ func (s *Service) buildHTML(st *WidgetSettings, site *Site, cb *Widget, lg *Widg
 	return mainHtml
 }
 
-func (s *Service) buildJS(st *WidgetSettings, site *Site, cb *Widget, lg *Widget, htmlContent, cssContent string) string {
+func (s *Service) buildJS(st *WidgetSettings, site *Site, cb *Widget, lg *Widget, htmlContent, cssContent, apiURL string) string {
 	jsPath := filepath.Join(s.projectRoot, "core", "YApps", "js", "Widgets3.js")
 	data, err := os.ReadFile(jsPath)
 	if err != nil {
@@ -654,38 +983,57 @@ func (s *Service) buildJS(st *WidgetSettings, site *Site, cb *Widget, lg *Widget
 	}
 	jsStr := string(data)
 
-	// Подмена плейсхолдеров в JS-скрипте
-	jsStr = strings.ReplaceAll(jsStr, "%% CSS %%", minifyCSS(cssContent))
-	jsStr = strings.ReplaceAll(jsStr, "%% HTML %%", minifyHTML(htmlContent))
-	jsStr = strings.ReplaceAll(jsStr, `"%% FORM_TIMEOUT %%"`, st.FormTimeout)
-	jsStr = strings.ReplaceAll(jsStr, `"%% CB_TIMEOUT %%"`, st.CBTimeout)
-	jsStr = strings.ReplaceAll(jsStr, `"%% LG_TIMEOUT_1 %%"`, st.LGTimeout1)
-	jsStr = strings.ReplaceAll(jsStr, `"%% LG_TIMEOUT_2 %%"`, st.LGTimeout2)
+	formTimeout := st.FormTimeout
+	if formTimeout == "" || formTimeout == "0" {
+		formTimeout = defaultFormTimeout
+	}
+	cbTimeout := st.CBTimeout
+	if cbTimeout == "" || cbTimeout == "0" {
+		cbTimeout = defaultCBTimeout
+	}
+	lgTimeout1 := st.LGTimeout1
+	if lgTimeout1 == "" || lgTimeout1 == "0" {
+		lgTimeout1 = defaultLGTimeout1
+	}
+	lgTimeout2 := st.LGTimeout2
+	if lgTimeout2 == "" || lgTimeout2 == "0" {
+		lgTimeout2 = defaultLGTimeout2
+	}
+
+	jsStr = strings.ReplaceAll(jsStr, "%% CSS %%", jsonMarshalNoEscape(minifyCSS(cssContent)))
+	jsStr = strings.ReplaceAll(jsStr, "%% HTML %%", jsonMarshalNoEscape(minifyHTML(htmlContent)))
+	jsStr = strings.ReplaceAll(jsStr, `"%% API_URL %%"`, jsonMarshalNoEscape(apiURL))
+	jsStr = strings.ReplaceAll(jsStr, `"%% FORM_TIMEOUT %%"`, formTimeout)
+	jsStr = strings.ReplaceAll(jsStr, `"%% CB_TIMEOUT %%"`, cbTimeout)
+	jsStr = strings.ReplaceAll(jsStr, `"%% LG_TIMEOUT_1 %%"`, lgTimeout1)
+	jsStr = strings.ReplaceAll(jsStr, `"%% LG_TIMEOUT_2 %%"`, lgTimeout2)
 	jsStr = strings.ReplaceAll(jsStr, "%% CT_ID %%", site.CalltouchID)
 	jsStr = strings.ReplaceAll(jsStr, "%% CT_S %%", site.CalltouchSess)
 
 	yaID := `""`
 	if site.YandexID != "" {
-		yaID = `"` + site.YandexID + `"`
+		yaID = jsonMarshalNoEscape(site.YandexID)
 	}
 	jsStr = strings.ReplaceAll(jsStr, `"%% YA_ID %%"`, yaID)
 
 	hasCB := "false"
-	if cb != nil && st.UseCB == 1 {
+	if cb != nil {
 		hasCB = "true"
 	}
 	jsStr = strings.ReplaceAll(jsStr, `"%% CB %%"`, hasCB)
 
 	hasLG := "false"
-	if lg != nil && st.UseLG == 1 {
+	if lg != nil {
 		hasLG = "true"
 	}
 	jsStr = strings.ReplaceAll(jsStr, `"%% LG %%"`, hasLG)
 
-	// Замена захардкоженного токена во фронтенде на динамический
-	jsStr = strings.ReplaceAll(jsStr, "ef6541490c8bb9d481d37020b6a1953e", s.apiToken)
+	termCheckedJS := "false"
+	if st.TermChecked != 0 {
+		termCheckedJS = "true"
+	}
+	jsStr = strings.ReplaceAll(jsStr, `"%% TERM_CHECKED %%"`, termCheckedJS)
 
-	// Сборка бандла с библиотеками
 	var script strings.Builder
 	if st.UseLibs == 1 {
 		jqueryPath := filepath.Join(s.projectRoot, "pub", "libs", "jquery", "3.7.1", "jquery.min.js")
@@ -693,17 +1041,17 @@ func (s *Service) buildJS(st *WidgetSettings, site *Site, cb *Widget, lg *Widget
 			script.Write(jqData)
 			script.WriteString("\n")
 		}
+	}
 
-		cookiePath := filepath.Join(s.projectRoot, "pub", "libs", "jquery-cookie", "1.4.1", "jquery.cookie.min.js")
-		if cookieData, err := os.ReadFile(cookiePath); err == nil {
-			script.Write(cookieData)
-			script.WriteString("\n")
-		}
+	// jquery.cookie.min.js подключается безусловно
+	cookiePath := filepath.Join(s.projectRoot, "pub", "libs", "jquery-cookie", "1.4.1", "jquery.cookie.min.js")
+	if cookieData, err := os.ReadFile(cookiePath); err == nil {
+		script.Write(cookieData)
+		script.WriteString("\n")
 	}
 
 	script.WriteString(jsStr)
 
-	// Подключение кастомных AddStyles JS
 	addStylesJSPath := filepath.Join(s.projectRoot, "upload", "Widgets3", "AddStyles", strconv.Itoa(st.SiteID)+".js")
 	if data, err := os.ReadFile(addStylesJSPath); err == nil {
 		script.WriteString("\n" + string(data))

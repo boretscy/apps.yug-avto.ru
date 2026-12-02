@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -18,22 +17,32 @@ import (
 	"github.com/yugavto/apps/pkg/db"
 )
 
-func tokenAuth(token string) mux.MiddlewareFunc {
+func tokenAuth(staticToken string, svc *widgets.Service) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			reqToken := r.URL.Query().Get("token")
-			if reqToken == "" {
-				authHeader := r.Header.Get("Authorization")
-				if strings.HasPrefix(authHeader, "Bearer ") {
-					reqToken = strings.TrimPrefix(authHeader, "Bearer ")
-				}
-			}
-			if reqToken != token {
-				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte(`{"error":"unauthorized"}`))
+			widgets.SetCORSHeaders(w)
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusOK)
 				return
 			}
+
+			reqToken := widgets.ExtractToken(r)
+			authorized := false
+			if reqToken != "" {
+				if staticToken != "" && reqToken == staticToken {
+					authorized = true
+				} else if svc != nil && svc.ValidateUserToken(reqToken) {
+					authorized = true
+				}
+			}
+
+			if !authorized {
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+				return
+			}
+
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -63,10 +72,7 @@ func main() {
 	widgetsHdr := widgets.NewHandler(widgetsSvc)
 
 	r := mux.NewRouter()
-
-	if cfg.APIToken != "" {
-		r.Use(tokenAuth(cfg.APIToken))
-	}
+	r.Use(tokenAuth(cfg.APIToken, widgetsSvc))
 
 	cisSvc.RegisterRoutes(r)
 	widgetsHdr.RegisterRoutes(r)
