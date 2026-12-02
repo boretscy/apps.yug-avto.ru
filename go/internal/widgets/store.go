@@ -56,13 +56,11 @@ func (s *SQLStore) FindLandByURL(rawURL string) (*Land, error) {
 			COALESCE(ru_name, '') AS ru_name,
 			COALESCE(yandex_id, '') AS yandex_id,
 			COALESCE(calltouch_id, '') AS calltouch_id,
-			COALESCE(calltouch_sess, '') AS calltouch_sess,
 			COALESCE(recipients, '') AS recipients,
 			COALESCE(cis_link, '') AS cis_link,
 			COALESCE(use_cb, 0) AS use_cb,
 			COALESCE(use_lg, 0) AS use_lg,
 			COALESCE(use_nv, 0) AS use_nv,
-			COALESCE(use_cis, 0) AS use_cis,
 			COALESCE(use_av, 0) AS use_av
 		FROM yapps_app_lands
 		WHERE url = ?

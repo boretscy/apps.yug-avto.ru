@@ -1,6 +1,13 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
 ## [2026-12-02]
+### Added
+- **Миграция Widgets 3.0 в Go API (`go/internal/widgets/*`, `go/cmd/api/main.go`) и рефакторинг `core/YApps/js/Widgets3.js`:**
+  - В `go/internal/widgets/` (`models.go`, `store.go`, `service.go`, `handler.go`, `cache.go`, `mailer.go`, `service_test.go`) реализованы эндпоинты `/api/v1/widgets/script`, `/API/get/widgets3-script/`, `/api/v1/widgets/stat` и `/API/stat/` с полной поддержкой каскада «Сайт -> Лендинг -> ДЦ», динамического времени (рабочие часы CB, `Shutdown`, `lg_timer`), маршрутизации email-получателей и отправки в Calltouch, а также CORS-заголовков (`OPTIONS`).
+  - В `go/cmd/api/main.go` подключена проверка токена по `yapps_users.public_key` с TTL-кэшем и зарегистрирован `widgets.Handler`.
+  - В `core/YApps/js/Widgets3.js` вынесен единый механизм отправки форм (`submitWidgetForm`), защищена работа с `jQuery.cookie`, `window.ct` / `window.call_value` и `ym`, сохранена совместимость с плейсхолдерами.
+  - В `go/internal/widgets/store.go` из запроса `FindLandByURL` убраны удалённые из схемы `yapps_app_lands` колонки `calltouch_sess` и `use_cis`, а в `handler.go` добавлено логирование ошибок `GetScript`.
+
 ### Changed
 - **Переработка логики виджетов v3 (`core/YApps/Widgets3.php`, `core/YApps/js/Widgets3.js`, `core/YApps/html/Widgets3/CB.html`, `LG.html`):**
   - Внедрена каскадная модель контекста «Сайт -> Лендинг -> Привязанный ДЦ» с помощью `resolveLandingContext()` и `App::YApps_GetActiveLandDCs()`:

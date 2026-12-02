@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -73,6 +74,7 @@ func (h *Handler) handleScript(w http.ResponseWriter, r *http.Request) {
 	apiURL := buildAPIStatURL(r, h.svc.apiToken)
 	script, err := h.svc.GetScript(pageURL, apiURL)
 	if err != nil {
+		log.Printf("[widgets] GetScript error for %q: %v", pageURL, err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
