@@ -49,9 +49,6 @@
                 </td>
                 <td style="text-align: right">
                   <span class="label label-<?=($item['active'])?'success':'warning'?> hint--top" aria-label="<?=($item['active'])?'А':'Не а'?>ктивен"><i class="fa fa-power-off" aria-hidden="true"></i></span>&nbsp;&nbsp;&nbsp;
-                  <a href="/widgets_v3/stat/?widget_ids[]=<?=$item['id']?>">
-                    <span class="label label-default hint--top" aria-label="Статистика"><i class="fa fa-bar-chart" aria-hidden="true"></i></span>
-                  </a>&nbsp;&nbsp;&nbsp
                   <a href="/widgets_v3/lg/edit/<?=$item['id']?>/">
                     <span class="label label-primary hint--top" aria-label="Редактировать"><i class="fa fa-edit" aria-hidden="true"></i></span>
                   </a>

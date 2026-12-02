@@ -100,33 +100,59 @@
 		
 		public function setLand( $POST ) {
 
-			$arIns = $POST;
-			unset($arIns['form'], $arIns['active'], $arIns['apps'], $arIns['use_widgets'], $arIns['use_chat'], $arIns['dc_id'] );
-			$arIns['active'] = ($POST['active']=='on') ? 1 : 0 ;
-			$arIns['use_lg'] = ($POST['use_lg']=='on') ? 1 : 0 ;
-			$arIns['use_cb'] = ($POST['use_cb']=='on') ? 1 : 0 ;
-			$arIns['use_nv'] = ($POST['use_nv']=='on') ? 1 : 0 ;
-			$arIns['use_ch'] = ($POST['use_ch']=='on') ? 1 : 0 ;
-			$arIns['use_av'] = ($POST['use_av']=='on') ? 1 : 0 ;
-			$arIns['use_ht'] = ($POST['use_ht']=='on') ? 1 : 0 ;
-            $arIns['use_qz'] = ($POST['use_qz']=='on') ? 1 : 0 ;
-            $arIns['use_ms'] = ($POST['use_ms']=='on') ? 1 : 0 ;
-            $arIns['use_eh'] = ($POST['use_eh']=='on') ? 1 : 0 ;
-            $arIns['send_email'] = ($POST['send_email']=='on') ? 1 : 0 ;
-			$arIns['url'] = Helper::parseHostPathLink( $POST['url'] );
-            if ( !$arIns['token'] ) $arIns['token'] = md5( $arIns['ru_name'].' '.$arIns['url'] );
+			$boolFields = ['use_lg', 'use_cb', 'use_nv', 'use_ch', 'use_av', 'use_ht', 'use_qz', 'use_ms', 'use_eh', 'send_email'];
+			$url = Helper::parseHostPathLink( (string)($POST['url'] ?? '') );
+			$ruName = trim((string)($POST['ru_name'] ?? ''));
+			$token = trim((string)($POST['token'] ?? ''));
+			if ( $token === '' ) {
+				$token = md5($ruName.' '.$url);
+			}
 
-            $this->MySQL->query('REPLACE INTO yapps_app_lands SET ?u', $arIns);
-            
-            $lastId = ( $POST['id'] ) ?: $this->MySQL->insertId();
-            $this->MySQL->query('DELETE FROM yapps_app_lands_dcs WHERE land_id = ?i', $lastId);
-            foreach ( $POST['dc_id'] as $dcId ) $this->MySQL->query('INSERT INTO yapps_app_lands_dcs SET ?u', ['land_id'=>$lastId, 'dc_id'=>$dcId]);
+			$arIns = [
+				'token' => $token,
+				'site_id' => (int)($POST['site_id'] ?? 0),
+				'url' => $url,
+				'cis_link' => trim((string)($POST['cis_link'] ?? '')),
+				'ru_name' => $ruName,
+				'yandex_id' => trim((string)($POST['yandex_id'] ?? '')),
+				'calltouch_id' => trim((string)($POST['calltouch_id'] ?? '')),
+				'recipients' => trim((string)($POST['recipients'] ?? '')),
+			];
+			foreach ( $boolFields as $field ) {
+				$arIns[$field] = (isset($POST[$field]) && $POST[$field] === 'on') ? 1 : 0;
+			}
 
-            $res = 0;
-            if ( $POST['dc_id'] ) $res = ( $this->flash($lastId, 'DCs', ['params'=>json_encode($this->YApps_GetSortDCsByIDs($POST['dc_id']))]) ) ? 0 : 200;
-			
+			if ( !empty($POST['id']) ) {
+				$lastId = (int)$POST['id'];
+				$this->MySQL->query('UPDATE yapps_app_lands SET ?u WHERE id = ?i', $arIns, $lastId);
+			} else {
+				$this->MySQL->query('INSERT INTO yapps_app_lands SET ?u', $arIns);
+				$lastId = $this->MySQL->insertId();
+			}
+
+			$dcIds = [];
+			if ( !empty($POST['dc_id']) && is_array($POST['dc_id']) ) {
+				foreach ( $POST['dc_id'] as $dcId ) {
+					$dcId = (int)$dcId;
+					if ( $dcId > 0 ) {
+						$dcIds[$dcId] = $dcId;
+					}
+				}
+			}
+			$dcIds = array_values($dcIds);
+
+			$this->MySQL->query('DELETE FROM yapps_app_lands_dcs WHERE land_id = ?i', $lastId);
+			foreach ( $dcIds as $dcId ) {
+				$this->MySQL->query('INSERT INTO yapps_app_lands_dcs SET ?u', ['land_id' => $lastId, 'dc_id' => $dcId]);
+			}
+
+			$res = 0;
+			if ( !empty($dcIds) ) {
+				$res = ( $this->flash($lastId, 'DCs', ['params' => json_encode($this->YApps_GetSortDCsByIDs($dcIds))]) ) ? 0 : 200;
+			}
+
 			return Helper::getRes($res);
-        }
+		}
         
         public function getLandDCs( $id ) {
 

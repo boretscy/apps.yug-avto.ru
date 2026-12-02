@@ -605,6 +605,14 @@
 			
 			return $this->MySQL->getRow('SELECT * FROM yapps_app_lands WHERE id = ?i', (int)$id);
 		}
+
+		public function YApps_GetActiveLandDCs( $landId ) {
+
+			return $this->MySQL->getAll(
+				'SELECT DISTINCT d.* FROM yapps_app_lands_dcs ld INNER JOIN yapps_dcs d ON d.id = ld.dc_id WHERE ld.land_id = ?i AND d.hidden = 0 ORDER BY d.sort ASC, d.id ASC',
+				(int)$landId
+			);
+		}
 		
 		
 		
