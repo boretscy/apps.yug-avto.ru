@@ -52,30 +52,30 @@ type WidgetSettings struct {
 
 // Widget представляет отдельный виджет (yapps_app_widgets_v3)
 type Widget struct {
-	ID            int    `db:"id" json:"id"`
-	TypeID        int    `db:"type_id" json:"type_id"`
-	SiteID        int    `db:"site_id" json:"site_id"`
-	Active        int    `db:"active" json:"active"`
-	Name          string `db:"name" json:"name"`
-	PublicKey     string `db:"public_key" json:"public_key"`
-	CBTitle       string `db:"cb_title" json:"cb_title"`
-	CBText        string `db:"cb_text" json:"cb_text"`
-	CBButtonText  string `db:"cb_button_text" json:"cb_button_text"`
-	CBImageBack   string `db:"cb_image_back" json:"cb_image_back"`
-	CBImageFront  string `db:"cb_image_front" json:"cb_image_front"`
-	TermPersonal  string `db:"term_personal" json:"term_personal"`
-	TermPolitic   string `db:"term_politic" json:"term_politic"`
-	LGTitle       string `db:"lg_title" json:"lg_title"`
-	LGSubtitle    string `db:"lg_subtitle" json:"lg_subtitle"`
-	LGText        string `db:"lg_text" json:"lg_text"`
-	LGButtonText  string `db:"lg_button_text" json:"lg_button_text"`
-	LGMarking     string `db:"lg_marking" json:"lg_marking"`
-	LGImageBack   string `db:"lg_image_back" json:"lg_image_back"`
-	LGImageFront  string `db:"lg_image_front" json:"lg_image_front"`
-	LGTimerUse    int    `db:"lg_timer_use" json:"lg_timer_use"`
-	LGTimer       int64  `db:"lg_timer" json:"lg_timer"`
-	Recipients    []string
-	URL           []string
+	ID           int      `db:"id" json:"id"`
+	TypeID       int      `db:"type_id" json:"type_id"`
+	SiteID       int      `db:"site_id" json:"site_id"`
+	Active       int      `db:"active" json:"active"`
+	Name         string   `db:"name" json:"name"`
+	PublicKey    string   `db:"public_key" json:"public_key"`
+	CBTitle      string   `db:"cb_title" json:"cb_title"`
+	CBText       string   `db:"cb_text" json:"cb_text"`
+	CBButtonText string   `db:"cb_button_text" json:"cb_button_text"`
+	CBImageBack  string   `db:"cb_image_back" json:"cb_image_back"`
+	CBImageFront string   `db:"cb_image_front" json:"cb_image_front"`
+	TermPersonal string   `db:"term_personal" json:"term_personal"`
+	TermPolitic  string   `db:"term_politic" json:"term_politic"`
+	LGTitle      string   `db:"lg_title" json:"lg_title"`
+	LGSubtitle   string   `db:"lg_subtitle" json:"lg_subtitle"`
+	LGText       string   `db:"lg_text" json:"lg_text"`
+	LGButtonText string   `db:"lg_button_text" json:"lg_button_text"`
+	LGMarking    string   `db:"lg_marking" json:"lg_marking"`
+	LGImageBack  string   `db:"lg_image_back" json:"lg_image_back"`
+	LGImageFront string   `db:"lg_image_front" json:"lg_image_front"`
+	LGTimerUse   int      `db:"lg_timer_use" json:"lg_timer_use"`
+	LGTimer      int64    `db:"lg_timer" json:"lg_timer"`
+	Recipients   []string `db:"-" json:"-"`
+	URL          []string `db:"-" json:"-"`
 }
 
 // Site представляет сайт в монолите (yapps_sites)
@@ -93,8 +93,12 @@ type Land struct {
 	ID            int    `db:"id"`
 	URL           string `db:"url"`
 	SiteID        int    `db:"site_id"`
+	RuName        string `db:"ru_name"`
+	YandexID      string `db:"yandex_id"`
 	CalltouchID   string `db:"calltouch_id"`
 	CalltouchSess string `db:"calltouch_sess"`
+	Recipients    string `db:"recipients"`
+	CISLink       string `db:"cis_link"`
 	UseCB         int    `db:"use_cb"`
 	UseLG         int    `db:"use_lg"`
 	UseNV         int    `db:"use_nv"`
@@ -102,19 +106,21 @@ type Land struct {
 	UseAV         int    `db:"use_av"`
 }
 
+// LandDC представляет активный ДЦ лендинга (yapps_app_lands_dcs + yapps_dcs)
+type LandDC struct {
+	ID         int    `db:"id"`
+	RuName     string `db:"ru_name"`
+	CoordsLat  string `db:"coords_lat"`
+	CoordsLon  string `db:"coords_lon"`
+	CISLink    string `db:"cis_link"`
+	Recipients string `db:"recipients"`
+}
+
 // Showroom представляет настройки шоурума (yapps_showrooms)
 type Showroom struct {
 	ID     int    `db:"id"`
 	URL    string `db:"url"`
 	SiteID int    `db:"site_id"`
-}
-
-// WidgetShutdown представляет интервал отключения (yapps_app_widgets_shutdowns)
-type WidgetShutdown struct {
-	ID     int   `db:"id"`
-	SiteID int   `db:"site_id"`
-	Start  int64 `db:"start"`
-	End    int64 `db:"end"`
 }
 
 // StatPayload структура входящих данных при отправке формы виджета
@@ -133,4 +139,11 @@ type StatPayload struct {
 	CTFio           string `json:"CT_fio"`
 	CTPhoneNumber   string `json:"CT_phoneNumber"`
 	CTRequestURL    string `json:"CT_requestUrl"`
+}
+
+// StatResponse стандартный JSON-ответ /API/stat/ и /api/v1/widgets/stat
+type StatResponse struct {
+	Status      string  `json:"status"`
+	ErrorCode   int     `json:"error_code"`
+	Description *string `json:"description"`
 }
