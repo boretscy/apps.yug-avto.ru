@@ -1,5 +1,20 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-02]
+### Changed
+- **Переработка логики виджетов v3 (`core/YApps/Widgets3.php`, `core/YApps/js/Widgets3.js`, `core/YApps/html/Widgets3/CB.html`, `LG.html`):**
+  - Внедрена каскадная модель контекста «Сайт -> Лендинг -> Привязанный ДЦ» с помощью `resolveLandingContext()` и `App::YApps_GetActiveLandDCs()`:
+    - Кнопка маршрута (`NV`) на лендинге строится из координат привязанного активного ДЦ (`yapps_dcs.coords_lat/lon`), если привязан ровно 1 ДЦ; при `0` или `>1` ДЦ кнопка маршрута в плавающем виджете скрывается; на обычном сайте используются глобальные координаты из `yapps_app_widgets_v3_settings`.
+    - Кнопка витрины АВН (`CIS`) на лендинге управляется флагом `land.use_av` (исправлена ошибка гейта `use_cis` -> `use_av`) независимо от `settings.use_nv`/`settings.use_cis`, с приоритетом ссылки `land.cis_link -> dc.cis_link (при 1 ДЦ) -> settings.cis_link`.
+    - Исправлен перекрёстный баг выбора виджетов в `selectCB()` / `selectLG()` (`selectWidgetMatch()`): URL-фильтрация выполняется совместно с `type_id`, `site_id` и `active = 1`, исключая подмену виджета одного лендинга виджетом другого.
+    - В `sendForm()` реализована маршрутизация получателей с контекстом лендинга по `Source`: персональный виджет лендинга -> `land.recipients` -> уникальные `dc.recipients` -> общий виджет `'/'` -> дефолт; в тему и тело письма добавлены названия лендинга и ДЦ.
+  - Отключено автосоздание целей Яндекс.Метрики в `setWidget()` (удалены `setGoal()` и дублирующие вставки в `yapps_goals`), при этом отправка цели `ym(YappsWidgets.ya_id, 'reachGoal', ...)` в счётчик лендинга сохранена и защищена от ошибок загрузки.
+  - Полностью отключена статистика виджетов v3 (удалены `getStats()`, `logForm()`, ссылки и обращения к несуществующей `yapps_app_widgets3_stat` в `views/widgets_v3/*`, удалены мёртвые методы `getRecipients()`, `selectWidgetIDByUrl()`).
+  - Исправлены баги в `Widgets3.js` и шаблонах: опечатка `lengthour` -> `length`, селекторы времени звонка (`yapps-widget-form-time*`), динамический `api_url`, безопасное экранирование HTML/CSS через `json_encode`, поддержка `term_checked`, автоопределение `sessionId` CallTouch через `window.ct` / `window.call_value`.
+- **Лендинги и ДЦ (`core/YApps/App.php`, `Lands.php`, `Scripts.php`, `views/lands/*`, `views/admin/layouts/forms/_dcs.php`):**
+  - В таблицы `yapps_app_lands` и `yapps_dcs` добавлена колонка `cis_link`; очищены дубли в `yapps_app_lands_dcs` и добавлен уникальный индекс `uniq_land_dc (land_id, dc_id)`.
+  - `Lands::setLand()` переведён с `REPLACE INTO` на `INSERT`/`UPDATE` с дедупликацией `dc_id`; из формы и списка лендингов убраны неиспользуемые поля `active`, `piwik_id`, `google_id`, `calltouch_node`, `calltouch_sess`, `calltouch_class`.
+
 ## [2026-12-01]
 ### Added
 - **Фильтрация по городу в Go API (`go/internal/cis/city.go`, `query.go`, `handler_filter.go`, `handler_vehicles.go`, `handler_brands.go`, `handler_random.go`):**
@@ -20,7 +35,7 @@
   - В `generateModelAlias` перенесён словарь кузовов/модификаций и правила очистки дублей из `Cis.php` (`универсал -> wagon`, `фургон -> van`, `бортовой/борт -> board`, `минивэн -> minivan`, `автобус -> bus`, `шасси -> chassis` и др.) с выносом суффиксов состояния (`новый/новая/новое/новые/new -> -new`, `рестайлинг -> -restyling`).
   - В `SyncModels` ошибки сохранения отдельной модели логируются без прерывания цикла по остальным моделям бренда (`continue`), а в `ON DUPLICATE KEY UPDATE` обновление `code` ограничено пустыми либо устаревшими `novaya-%` / `novyy-%` слагами для защиты существующих URL.
   - В утренней задаче `0 6 * * *` (`cmd/cron/main.go`) добавлена пауза `1.5s` между запросами моделей брендов для защиты от WAF AutoCRM.
-  - В PROD-окружении включён `AUTOCRM_PROXY=socks5h://127.0.0.1:1080`, вывод `bin/cron` направлен в `cron.log`.
+  - Добавлен unit-тест `TestGenerateModelAlias`.
 
 ## [2026-11-24]
 ### Fixed

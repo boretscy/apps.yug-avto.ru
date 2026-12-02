@@ -79,7 +79,14 @@
                                 'type' => 'text',
                                 'name' => 'link',
                                 'placeholder' => 'Ссылка на карточку ДЦ',
-                                'value' => $arRes['link'],
+                                'value' => $arRes['link'] ?? '',
+                                'class' => ''
+                            ],
+                            [
+                                'type' => 'text',
+                                'name' => 'cis_link',
+                                'placeholder' => 'Ссылка на витрину АВН ДЦ',
+                                'value' => $arRes['cis_link'] ?? '',
                                 'class' => ''
                             ],
                             [

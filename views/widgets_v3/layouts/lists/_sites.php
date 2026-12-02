@@ -17,7 +17,7 @@
           <a href="/widgets_v3/tuning/deactivate/all/" class="btn btn-danger btn-flat" role="delete"><i class="fa fa-power-off" aria-hidden="true"></i> Выключить все</a>
         </div>
       </div>
-      <? } // is Admin ?>
+      <?php } // is Admin ?>
       
       <div class="box-body">
         <table id="data-table-sites" class="table table-hover table-striped table-condensed dataTable">
@@ -35,9 +35,6 @@
                 <a href="/widgets_v3/tuning/<?=(($item['settings']['active']==1)?'de':'')?>activate/<?=$item['id']?>/" role="delete">
                   <span class="label label-<?=(($item['settings']['active']==1)?'success':'warning')?> hint--top" aria-label="<?=(($item['settings']['active']==1)?'А':'Неа')?>ктивен"><i class="fa fa-power-off" aria-hidden="true"></i></span>
                 </a>&nbsp;&nbsp;&nbsp;
-                <a href="/widgets_v3/stat/?site_ids[]=<?=$item['id']?>">
-                  <span class="label label-default hint--top" aria-label="Статистика"><i class="fa fa-bar-chart" aria-hidden="true"></i></span>
-                </a>&nbsp;&nbsp;&nbsp
                 <a href="/widgets_v3/sites/edit/<?=$item['id']?>/">
                   <span class="label label-primary hint--top" aria-label="Редактировать"><i class="fa fa-edit" aria-hidden="true"></i></span>
                 </a>

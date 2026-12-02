@@ -1,4 +1,7 @@
-<?php $arRes = $app->Lands->getLand( $currentRoute->id ); ?>
+<?php
+$arRes = !empty($currentRoute->id) ? $app->Lands->getLand($currentRoute->id) : [];
+if ( !is_array($arRes) ) $arRes = [];
+?>
 
 <!-- Content Header (Page header) -->
 <section class="content-header">
@@ -17,7 +20,7 @@
                 $formSet = [
                     'title' => '',
                     'name' => 'formLandsSettings',
-                    'description' => '<a href="/lands/content/edit/'.$arRes['id'].'/" class="btn btn-info btn-flat"><i class="fa fa-edit" aria-hidden="true"></i> Редактировать контент</a><hr />Токен: '.$arRes['token'],
+                    'description' => !empty($arRes['id']) ? '<a href="/lands/content/edit/'.$arRes['id'].'/" class="btn btn-info btn-flat"><i class="fa fa-edit" aria-hidden="true"></i> Редактировать контент</a><hr />Токен: '.($arRes['token'] ?? '') : '',
                     'tabs' => [
                         [
                             'title' => 'Основное',
@@ -25,13 +28,13 @@
                                 [
                                     'type' => 'hidden',
                                     'name' => 'token',
-                                    'value' => $arRes['token'],
+                                    'value' => $arRes['token'] ?? '',
                                 ],
                                 [
                                     'type' => 'text',
                                     'name' => 'ru_name',
                                     'placeholder' => 'Название',
-                                    'value' => $arRes['ru_name'],
+                                    'value' => $arRes['ru_name'] ?? '',
                                     'class' => ''
                                 ],
                                 [
@@ -39,7 +42,7 @@
                                     'name' => 'site_id',
                                     'multiple' => false,
                                     'placeholder' => 'Сайт',
-                                    'value' => [$arRes['site_id']],
+                                    'value' => [$arRes['site_id'] ?? ''],
                                     'items' => $userSites['sites'],
                                     'class' => '',
                                     'first_empty' => true
@@ -49,7 +52,7 @@
                                     'name' => 'dc_id[]',
                                     'multiple' => true,
                                     'placeholder' => 'Дилерский центр',
-                                    'value' => $app->Lands->getLandDCsIDs($arRes['id']),
+                                    'value' => !empty($arRes['id']) ? $app->Lands->getLandDCsIDs($arRes['id']) : [],
                                     'items' => $app->getUserDCs($authUser),
                                     'class' => '',
                                     'first_empty' => true
@@ -58,20 +61,8 @@
                                     'type' => 'text',
                                     'name' => 'url',
                                     'placeholder' => 'URL',
-                                    'value' => $arRes['url'],
+                                    'value' => $arRes['url'] ?? '',
                                     'class' => ''
-                                ],
-                                [
-                                    'type' => 'checkbox',
-                                    'name' => 'active',
-                                    'placeholder' => 'Активность',
-                                    'value' => (int)$arRes['active'],
-                                    'items' => [
-                                        [
-                                            'text' => 'Активность',
-                                            'value' => (int)$arRes['active']
-                                        ],
-                                    ],
                                 ],
                             ],
                         ],
@@ -129,13 +120,14 @@
                                     'type' => 'checkbox',
                                     'name' => 'use_nv',
                                     'placeholder' => 'Использование Построения маршрута',
-                                    'value' => $arRes['use_nv'],
+                                    'value' => (int)($arRes['use_nv'] ?? 0),
                                     'items' => [
                                         [
                                             'text' => 'Использование Построения маршрута',
-                                            'value' => $arRes['use_nv']
+                                            'value' => (int)($arRes['use_nv'] ?? 0)
                                         ],
                                     ],
+                                    'description' => 'Координаты берутся из привязанного ДЦ. Если привязано 0 или больше 1 активного ДЦ, кнопка маршрута в виджете скрывается.',
                                     'class' => ''
                                 ],
                                 [
@@ -185,13 +177,21 @@
                                     'type' => 'checkbox',
                                     'name' => 'use_av',
                                     'placeholder' => 'Использование АВН',
-                                    'value' => $arRes['use_av'],
+                                    'value' => (int)($arRes['use_av'] ?? 0),
                                     'items' => [
                                         [
                                             'text' => 'Использование АВН',
-                                            'value' => $arRes['use_av']
+                                            'value' => (int)($arRes['use_av'] ?? 0)
                                         ],
                                     ],
+                                    'class' => ''
+                                ],
+                                [
+                                    'type' => 'text',
+                                    'name' => 'cis_link',
+                                    'placeholder' => 'Ссылка на витрину АВН',
+                                    'value' => $arRes['cis_link'] ?? '',
+                                    'description' => 'Приоритет: ссылка лендинга -> ссылка привязанного ДЦ (если 1 ДЦ) -> ссылка из общих настроек виджетов сайта (при включённом АВН).',
                                     'class' => ''
                                 ],
                                 [
@@ -210,68 +210,24 @@
                             ],
                         ],
                         [
-                            'title' => 'Аналитика',
+                            'title' => 'Аналитика и CallTouch',
                             'fields' => [
                                 [
                                     'type' => 'delimiter',
-                                    'value' => 'Аналитика',
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'name' => 'piwik_id',
-                                    'placeholder' => 'Matomo ID',
-                                    'value' => $arRes['piwik_id'],
-                                    'class' => ''
+                                    'value' => 'Аналитика и CallTouch',
                                 ],
                                 [
                                     'type' => 'text',
                                     'name' => 'yandex_id',
                                     'placeholder' => 'Yandex ID',
-                                    'value' => $arRes['yandex_id'],
+                                    'value' => $arRes['yandex_id'] ?? '',
                                     'class' => ''
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'name' => 'google_id',
-                                    'placeholder' => 'Google ID',
-                                    'value' => $arRes['google_id'],
-                                    'class' => ''
-                                ],
-                            ],
-                        ],
-                        [
-                            'title' => 'CallTouch',
-                            'fields' => [
-                                [
-                                    'type' => 'delimiter',
-                                    'value' => 'CallTouch',
                                 ],
                                 [
                                     'type' => 'text',
                                     'name' => 'calltouch_id',
                                     'placeholder' => 'CallTouch ID',
-                                    'value' => $arRes['calltouch_id'],
-                                    'class' => ''
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'name' => 'calltouch_node',
-                                    'placeholder' => 'CallTouch NodeID',
-                                    'value' => $arRes['calltouch_node'],
-                                    'class' => ''
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'name' => 'calltouch_sess',
-                                    'placeholder' => 'CallTouch Сессия',
-                                    'value' => $arRes['calltouch_sess'],
-                                    'class' => ''
-                                ],
-                                [
-                                    'type' => 'text',
-                                    'name' => 'calltouch_class',
-                                    'placeholder' => 'CallTouch Class',
-                                    'value' => $arRes['calltouch_class'],
+                                    'value' => $arRes['calltouch_id'] ?? '',
                                     'class' => ''
                                 ],
                             ],
