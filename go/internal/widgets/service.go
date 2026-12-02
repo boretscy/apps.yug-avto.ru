@@ -396,18 +396,18 @@ func (s *Service) selectWidgetMatch(siteID int, typeID int, pageURL string, isLa
 	}
 
 	if parsedURL != "" {
-		if w, err := s.store.FindWidgetByURL(siteID, typeID, parsedURL); err == nil && w != nil {
+		if w, err := s.store.FindWidgetByURL(siteID, typeID, parsedURL); err != nil { log.Printf("[widgets] FindWidgetByURL(%d,%d,%s) err: %v", siteID, typeID, parsedURL, err) } else if w != nil {
 			return w
 		}
 	}
 
-	if w, err := s.store.FindWidgetByURL(siteID, typeID, "/"); err == nil && w != nil {
+	if w, err := s.store.FindWidgetByURL(siteID, typeID, "/"); err != nil { log.Printf("[widgets] FindWidgetByURL(%d,%d,/) err: %v", siteID, typeID, err) } else if w != nil {
 		return w
 	}
 
 	// Fallback без URL только для CB (type_id = 1)
 	if typeID == 1 {
-		if w, err := s.store.FindLatestWidgetByType(siteID, 1); err == nil && w != nil {
+		if w, err := s.store.FindLatestWidgetByType(siteID, 1); err != nil { log.Printf("[widgets] FindLatestWidgetByType(%d,1) err: %v", siteID, err) } else if w != nil {
 			return w
 		}
 	}

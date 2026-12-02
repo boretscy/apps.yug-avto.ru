@@ -193,7 +193,7 @@ func (s *SQLStore) FindWidgetByURL(siteID, typeID int, targetURL string) (*Widge
 	}
 	var w Widget
 	err := s.db.Get(&w, `
-		SELECT w.*
+		SELECT w.id, COALESCE(w.type_id, 0) AS type_id, COALESCE(w.site_id, 0) AS site_id, COALESCE(w.active, 0) AS active, COALESCE(w.public_key, "") AS public_key, COALESCE(w.cb_title, "") AS cb_title, COALESCE(w.cb_text, "") AS cb_text, COALESCE(w.cb_button_text, "") AS cb_button_text, COALESCE(w.cb_image_back, "") AS cb_image_back, COALESCE(w.cb_image_front, "") AS cb_image_front, COALESCE(w.term_personal, "") AS term_personal, COALESCE(w.term_politic, "") AS term_politic, COALESCE(w.lg_title, "") AS lg_title, COALESCE(w.lg_subtitle, "") AS lg_subtitle, COALESCE(w.lg_text, "") AS lg_text, COALESCE(w.lg_button_text, "") AS lg_button_text, COALESCE(w.lg_marking, "") AS lg_marking, COALESCE(w.lg_image_back, "") AS lg_image_back, COALESCE(w.lg_image_front, "") AS lg_image_front, COALESCE(w.lg_timer_use, 0) AS lg_timer_use, COALESCE(w.lg_timer, 0) AS lg_timer
 		FROM yapps_app_widgets_v3 w
 		INNER JOIN yapps_app_widgets_v3_urls u ON u.widget_id = w.id
 		WHERE w.site_id = ? AND w.active = 1 AND w.type_id = ? AND u.value = ?
@@ -215,7 +215,7 @@ func (s *SQLStore) FindLatestWidgetByType(siteID, typeID int) (*Widget, error) {
 	}
 	var w Widget
 	err := s.db.Get(&w, `
-		SELECT *
+		SELECT id, COALESCE(type_id, 0) AS type_id, COALESCE(site_id, 0) AS site_id, COALESCE(active, 0) AS active, COALESCE(public_key, "") AS public_key, COALESCE(cb_title, "") AS cb_title, COALESCE(cb_text, "") AS cb_text, COALESCE(cb_button_text, "") AS cb_button_text, COALESCE(cb_image_back, "") AS cb_image_back, COALESCE(cb_image_front, "") AS cb_image_front, COALESCE(term_personal, "") AS term_personal, COALESCE(term_politic, "") AS term_politic, COALESCE(lg_title, "") AS lg_title, COALESCE(lg_subtitle, "") AS lg_subtitle, COALESCE(lg_text, "") AS lg_text, COALESCE(lg_button_text, "") AS lg_button_text, COALESCE(lg_marking, "") AS lg_marking, COALESCE(lg_image_back, "") AS lg_image_back, COALESCE(lg_image_front, "") AS lg_image_front, COALESCE(lg_timer_use, 0) AS lg_timer_use, COALESCE(lg_timer, 0) AS lg_timer
 		FROM yapps_app_widgets_v3
 		WHERE site_id = ? AND active = 1 AND type_id = ?
 		ORDER BY id DESC
