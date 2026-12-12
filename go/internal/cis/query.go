@@ -8,6 +8,7 @@ import (
 
 type VehicleFilter struct {
 	ID            []int    `json:"id,omitempty"`
+	Vin           []string `json:"vin,omitempty"`
 	TypeID        int      `json:"type_id,omitempty"`
 	Brand         []string `json:"brand,omitempty"`
 	NotBrand      []string `json:"not_brand,omitempty"`
@@ -34,6 +35,8 @@ type VehicleFilter struct {
 	MileageTo     int      `json:"mileage_to,omitempty"`
 	Tag           string   `json:"tag,omitempty"`
 	Sort          string   `json:"sort,omitempty"`
+	Seed          string   `json:"seed,omitempty"`
+	NoCTA         bool     `json:"no_cta,omitempty"`
 	Page          int      `json:"page,omitempty"`
 	PerPage       int      `json:"per_page,omitempty"`
 	Limit         int      `json:"limit,omitempty"`
@@ -86,6 +89,15 @@ func (s *Service) buildConditions(f VehicleFilter) (string, []interface{}) {
 			args = append(args, idVal)
 		}
 		wheres = append(wheres, fmt.Sprintf("v.ext_id IN (%s)", strings.Join(placeholders, ",")))
+	}
+
+	if len(f.Vin) > 0 {
+		placeholders := make([]string, len(f.Vin))
+		for i, vinVal := range f.Vin {
+			placeholders[i] = "?"
+			args = append(args, strings.ToUpper(strings.TrimSpace(vinVal)))
+		}
+		wheres = append(wheres, fmt.Sprintf("UPPER(v.vin) IN (%s)", strings.Join(placeholders, ",")))
 	}
 
 	if f.TypeID > 0 {
@@ -325,7 +337,12 @@ func (s *Service) BuildVehicleQuery(f VehicleFilter) (string, []interface{}, err
 	case "datetime_down":
 		orderBy = "v.ext_id DESC"
 	case "random":
-		orderBy = "RAND()"
+		if f.Seed != "" {
+			orderBy = "CRC32(CONCAT(v.ext_id, ?))"
+			args = append(args, f.Seed)
+		} else {
+			orderBy = "RAND()"
+		}
 	}
 
 	perPage := f.PerPage
@@ -338,6 +355,11 @@ func (s *Service) BuildVehicleQuery(f VehicleFilter) (string, []interface{}, err
 
 	if f.Limit > 0 {
 		limit = f.Limit
+		if f.Page > 0 {
+			offset = (f.Page - 1) * limit
+		}
+	} else if f.NoCTA {
+		limit = perPage
 		if f.Page > 0 {
 			offset = (f.Page - 1) * limit
 		}

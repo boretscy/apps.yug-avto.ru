@@ -20,6 +20,7 @@ func (s *Service) RegisterRoutes(r *mux.Router) {
 	r.HandleFunc("/api/v1/cis/sync", s.handleSync).Methods("POST")
 	r.HandleFunc("/api/v1/cis/search", s.handleSearch).Methods("GET", "POST")
 	r.HandleFunc("/api/v1/cis/random", s.handleRandom).Methods("GET")
+	r.HandleFunc("/api/v1/cis/dealerships", s.handleDealerships).Methods("GET")
 }
 
 func writeJSON(w http.ResponseWriter, statusCode int, data any) {
@@ -36,6 +37,11 @@ func parseFilter(r *http.Request) VehicleFilter {
 
 	f.Brand = getMultiQuery(q, "brand")
 	f.Model = getMultiQuery(q, "model")
+	for _, v := range getMultiQuery(q, "vin") {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			f.Vin = append(f.Vin, trimmed)
+		}
+	}
 	f.Equipment = getMultiQuery(q, "equipment")
 	f.Transmission = getMultiQuery(q, "transmission")
 	f.Engine = getMultiQuery(q, "engine")
@@ -105,6 +111,15 @@ func parseFilter(r *http.Request) VehicleFilter {
 
 	f.Tag = q.Get("tag")
 	f.Sort = q.Get("sort")
+	if seed := strings.TrimSpace(q.Get("seed")); seed != "" {
+		if len(seed) > 32 {
+			seed = seed[:32]
+		}
+		f.Seed = seed
+	}
+	if noCTA := strings.ToLower(strings.TrimSpace(q.Get("no_cta"))); noCTA == "1" || noCTA == "true" {
+		f.NoCTA = true
+	}
 	
 	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 {
 		f.Limit = l
