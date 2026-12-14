@@ -1,5 +1,16 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-12]
+### Added
+- **Расширение Go API для лендинга Sales2026 (`go/internal/cis/`):**
+  - Добавлен эндпоинт `GET /api/v1/cis/dealerships` (`handler_dealerships.go`, `handler.go`) для отдачи списка ДЦ с координатами, адресом, телефоном, городом, `brand_code` и дефолтным `work_time` (`Ежедневно, 08:00 - 20:00`).
+  - Добавлена поддержка `seed` для `sort=random` (`ORDER BY CRC32(CONCAT(v.ext_id, ?))` в `query.go`) — стабильная случайная пагинация без дубликатов.
+  - Добавлен параметр `no_cta=1` (`handler.go`, `query.go`, `handler_vehicles.go`) для отключения инъекции CTA-карточек и сохранения точного лимита `perpage`.
+
+## [2026-12-03]
+### Fixed
+- **Детальная карточка авто в Go API (`go/internal/cis/handler_vehicles.go`):** в `handleVehicle()` добавлен возврат поля `modification_name` из `raw.ModificationName`.
+
 ## [2026-12-02]
 ### Added
 - **Миграция Widgets 3.0 в Go API (`go/internal/widgets/*`, `go/cmd/api/main.go`) и рефакторинг `core/YApps/js/Widgets3.js`:**

@@ -171,7 +171,7 @@ func (s *Service) handleVehicles(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if !f.NoCTA && idParam == "" && len(respItems) > 0 {
+	if idParam == "" && !f.NoCTA && len(respItems) > 0 {
 		perPage := f.PerPage
 		if perPage <= 0 {
 			perPage = 30
@@ -406,6 +406,7 @@ func (s *Service) handleVehicle(w http.ResponseWriter, r *http.Request) {
 	if row.Raw != "" {
 		_ = json.Unmarshal([]byte(row.Raw), &raw)
 	}
+	resp["modification_name"] = raw.ModificationName
 
 
 	if row.Raw != "" {
