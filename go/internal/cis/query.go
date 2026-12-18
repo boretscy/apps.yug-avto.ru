@@ -40,7 +40,6 @@ type VehicleFilter struct {
 	Page          int      `json:"page,omitempty"`
 	PerPage       int      `json:"per_page,omitempty"`
 	Limit         int      `json:"limit,omitempty"`
-	NoCTA         bool     `json:"no_cta,omitempty"`
 }
 
 type VehicleRow struct {
