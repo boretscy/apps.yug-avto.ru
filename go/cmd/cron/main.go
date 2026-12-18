@@ -110,6 +110,15 @@ func main() {
 		log.Println("brands/models sync done")
 	})
 
+	c.AddFunc("0 4 * * *", func() {
+		deleted, err := cisSvc.CleanupOldSearchLogs()
+		if err != nil {
+			log.Printf("search logs cleanup error: %v", err)
+		} else if deleted > 0 {
+			log.Printf("search logs cleanup: deleted %d rows", deleted)
+		}
+	})
+
 	// go cisSvc.StartBackgroundRefresher()
 
 	c.Start()

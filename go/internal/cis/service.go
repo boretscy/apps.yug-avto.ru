@@ -62,6 +62,7 @@ func defaultBrandAlias(brandCode string) BrandAlias {
 }
 
 type Service struct {
+	searchLogger *SearchLogger
 	db             *sqlx.DB
 	crm            *autocrm.Client
 	bodies         []Body
@@ -1737,4 +1738,16 @@ func (s *Service) startPriorityWorker() {
 			time.Sleep(600 * time.Millisecond)
 		}
 	}()
+}
+
+// InitSearchLogger starts the async search telemetry logger.
+func (s *Service) InitSearchLogger(env string) {
+	s.searchLogger = NewSearchLogger(s.db, env)
+}
+
+// ShutdownSearchLogger flushes and stops the search telemetry logger.
+func (s *Service) ShutdownSearchLogger() {
+	if s.searchLogger != nil {
+		s.searchLogger.Shutdown()
+	}
 }

@@ -12,7 +12,8 @@ type Config struct {
 	DBPassword string `envconfig:"DB_PASSWORD"`
 	DBName     string `envconfig:"DB_NAME" default:"admin_apps"`
 
-	APIAddr string `envconfig:"API_ADDR" default:":8080"`
+	APIAddr   string `envconfig:"API_ADDR" default:":8080"`
+	SearchEnv string `envconfig:"SEARCH_ENV"`
 	APIToken string `envconfig:"API_TOKEN"`
 
 	AutoCRMBaseURL string `envconfig:"AUTOCRM_BASE_URL" default:"https://autos.autocrm.ru/api/v1"`
@@ -39,4 +40,14 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+func (c *Config) EffectiveSearchEnv() string {
+	if c.SearchEnv == "dev" || c.SearchEnv == "prod" {
+		return c.SearchEnv
+	}
+	if c.APIAddr == ":8081" {
+		return "dev"
+	}
+	return "prod"
 }
