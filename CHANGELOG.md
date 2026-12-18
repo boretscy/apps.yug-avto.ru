@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-18]
+### Added
+- **Фаза 1 Decision-модели поиска (`go/internal/cis/`, внедрено 2026-12-11):**
+  - Добавлен асинхронный неблокирующий логгер поисковых запросов (`search_logger.go`, `search_logger_test.go`) с маскированием ПДн по 152-ФЗ (`mask -> truncate(255) -> write`) и записью в `cis_search_logs` с разделением `env` (`dev`/`prod`).
+  - Добавлена ежедневная ротация записей старше 90 дней в `cmd/cron/main.go`.
+  - В `config/config.go` добавлено определение `SEARCH_ENV` (`EffectiveSearchEnv()`), в `cmd/api/main.go` — инициализация и graceful shutdown логгера.
+
 ## [2026-12-12]
 ### Added
 - **Расширение Go API для лендинга Sales2026 (`go/internal/cis/`):**

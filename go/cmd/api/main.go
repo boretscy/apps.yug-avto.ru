@@ -126,6 +126,7 @@ func main() {
 	if err := cisSvc.Init(); err != nil {
 		log.Fatalf("init: %v", err)
 	}
+	cisSvc.InitSearchLogger(cfg.EffectiveSearchEnv())
 
 	widgetsSvc := widgets.NewService(database, cfg.ProjectRoot, cfg.APIToken)
 	widgetsHdr := widgets.NewHandler(widgetsSvc)
@@ -170,5 +171,6 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Fatalf("server graceful shutdown failed: %v", err)
 	}
+	cisSvc.ShutdownSearchLogger()
 	log.Println("API server stopped gracefully")
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type SearchResult struct {
@@ -690,6 +691,7 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	start := time.Now()
 	res, err := s.SearchVehicles(query)
 	if err != nil {
 		log.Printf("handleSearch error: %v", err)
@@ -698,6 +700,8 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"error":"internal server error"}`))
 		return
 	}
+
+	s.searchLogger.Log(query, res, time.Since(start).Milliseconds(), "dict")
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(res)
