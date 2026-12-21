@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 	"time"
 )
 
@@ -187,7 +188,7 @@ var (
 		"пежо": "peugeot", "рено": "renault",
 		"ситроен": "citroen", "ягуар": "jaguar",
 		"джип": "jeep", "черри": "chery",
-		"джили": "geely", "хавал": "haval",
+		"джили": "geely", "хавал": "haval", "хавейл": "haval", "хавэйл": "haval", "хуавей": "haval",
 		"джетур": "jetour", "эксид": "exeed",
 		"омода": "omoda", "лисян": "lixiang",
 		"седан": "sedan", "универсал": "wagon",
@@ -364,40 +365,195 @@ func (s *Service) matchWords(words []string, res *SearchResult) {
 		if used[i] {
 			continue
 		}
-		canonical := synonymMap[w]
-		if canonical != "" {
-			w = canonical
-		}
-		if !matchedBrand && s.matchBrand(w, res) {
-			used[i] = true
-			matchedBrand = true
-			continue
-		}
-		if matchedBrand && s.matchModel(w, res) {
+		if s.matchSingleWord(w, &matchedBrand, res) {
 			used[i] = true
 			continue
 		}
-		if s.matchEngineSimple(w, res) {
-			used[i] = true
-			continue
-		}
-		if s.matchColorSimple(w, res) {
-			used[i] = true
-			continue
-		}
-		if s.matchBodySimple(w, res) {
-			used[i] = true
-			continue
-		}
-		if s.matchTransmissionSimple(w, res) {
-			used[i] = true
-			continue
-		}
-		if s.matchDriveSimple(w, res) {
+		// Per-word layout fallback for mixed-language queries (e.g. "omoda Frnbd")
+		fixed := strings.ToLower(strings.TrimSpace(fixLayout(w)))
+		if fixed != "" && fixed != w && s.matchSingleWord(fixed, &matchedBrand, res) {
 			used[i] = true
 			continue
 		}
 	}
+
+	// Fallback: if no brand matched, try matching standalone model names (len >= 4)
+	if !matchedBrand && len(res.Filter.Model) == 0 {
+		for i, w := range words {
+			if used[i] || utf8.RuneCountInString(w) < 4 {
+				continue
+			}
+			if s.matchModelWithoutBrand(w, res) {
+				used[i] = true
+				break
+			}
+		}
+	}
+}
+
+func (s *Service) matchSingleWord(w string, matchedBrand *bool, res *SearchResult) bool {
+	canonical := synonymMap[w]
+	if canonical != "" {
+		w = canonical
+	}
+	if s.matchCity(w, res) {
+		return true
+	}
+	if !*matchedBrand && s.matchBrand(w, res) {
+		*matchedBrand = true
+		return true
+	}
+	if *matchedBrand && s.matchModel(w, res) {
+		return true
+	}
+	if s.matchEngineSimple(w, res) {
+		return true
+	}
+	if s.matchColorSimple(w, res) {
+		return true
+	}
+	if s.matchBodySimple(w, res) {
+		return true
+	}
+	if s.matchTransmissionSimple(w, res) {
+		return true
+	}
+	if s.matchDriveSimple(w, res) {
+		return true
+	}
+	return false
+}
+
+var searchCityAliases = map[string]string{
+	"краснодар":     "krasnodar",
+	"краснодаре":    "krasnodar",
+	"krasnodar":     "krasnodar",
+	"майкоп":        "maykop",
+	"майкопе":       "maykop",
+	"maykop":        "maykop",
+	"новороссийск":  "novorossiysk",
+	"новороссийске": "novorossiysk",
+	"novorossiysk":  "novorossiysk",
+	"яблоновский":   "yablonovskiy",
+	"яблоновском":   "yablonovskiy",
+	"yablonovskiy":  "yablonovskiy",
+}
+
+func (s *Service) matchCity(w string, res *SearchResult) bool {
+	key, ok := searchCityAliases[strings.ToLower(w)]
+	if !ok {
+		return false
+	}
+	def, ok := knownCities[key]
+	if !ok {
+		return false
+	}
+	cityNames := []string{def.Name}
+	// Mirror city.go rule: Krasnodar and Yablonovskiy are always paired
+	if def.Name == "Краснодар" {
+		cityNames = append(cityNames, "Яблоновский")
+	} else if def.Name == "Яблоновский" {
+		cityNames = append(cityNames, "Краснодар")
+	}
+	if s.db != nil {
+		placeholders := make([]string, len(cityNames))
+		args := make([]interface{}, len(cityNames))
+		for i, name := range cityNames {
+			placeholders[i] = "?"
+			args[i] = name
+		}
+		var codes []int
+		q := fmt.Sprintf("SELECT DISTINCT code FROM yapps_app_cis_dealerships WHERE city IN (%s)", strings.Join(placeholders, ","))
+		if err := s.db.Select(&codes, q, args...); err == nil && len(codes) > 0 {
+			res.Filter.CityDealerships = codes
+		}
+	}
+	res.Filter.CityFiltered = true
+	res.Parser["city"] = append(res.Parser["city"], map[string]string{"name": def.Name, "code": key})
+	res.Pseudo["city"] = PseudoEntry{"Город", def.Name}
+	return true
+}
+
+func levenshteinRunes(a, b string) int {
+	ra := []rune(a)
+	rb := []rune(b)
+	la, lb := len(ra), len(rb)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+	prev := make([]int, lb+1)
+	curr := make([]int, lb+1)
+	for j := 0; j <= lb; j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= la; i++ {
+		curr[0] = i
+		for j := 1; j <= lb; j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			del := prev[j] + 1
+			ins := curr[j-1] + 1
+			sub := prev[j-1] + cost
+			m := del
+			if ins < m {
+				m = ins
+			}
+			if sub < m {
+				m = sub
+			}
+			curr[j] = m
+		}
+		prev, curr = curr, prev
+	}
+	return prev[lb]
+}
+
+func fuzzyMaxDist(runeLen int) int {
+	switch {
+	case runeLen >= 6:
+		return 2
+	case runeLen >= 4:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func bestFuzzyMatch(q string, candidates []string) int {
+	qLen := utf8.RuneCountInString(q)
+	maxDist := fuzzyMaxDist(qLen)
+	if maxDist == 0 {
+		return -1
+	}
+	bestIdx := -1
+	bestDist := maxDist + 1
+	for i, cand := range candidates {
+		if cand == "" {
+			continue
+		}
+		cLen := utf8.RuneCountInString(cand)
+		if cLen < 3 {
+			continue
+		}
+		diff := qLen - cLen
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > maxDist {
+			continue
+		}
+		d := levenshteinRunes(q, cand)
+		if d < bestDist {
+			bestDist = d
+			bestIdx = i
+		}
+	}
+	return bestIdx
 }
 
 func (s *Service) matchBrand(w string, res *SearchResult) bool {
@@ -414,11 +570,48 @@ func (s *Service) matchBrand(w string, res *SearchResult) bool {
 func (s *Service) findBrand(q string) *Brand {
 	q = strings.ToLower(q)
 	brands := s.loadBrands()
+	return matchBrandFromList(q, brands)
+}
+
+func matchBrandFromList(q string, brands []Brand) *Brand {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return nil
+	}
 	for i := range brands {
-		if strings.Contains(strings.ToLower(brands[i].Name), q) ||
-			strings.Contains(strings.ToLower(brands[i].RuName), q) ||
-			strings.Contains(strings.ToLower(brands[i].Code), q) {
+		name := strings.ToLower(brands[i].Name)
+		ruName := strings.ToLower(brands[i].RuName)
+		code := strings.ToLower(brands[i].Code)
+		if strings.Contains(name, q) || strings.Contains(ruName, q) || strings.Contains(code, q) {
 			return &brands[i]
+		}
+		if utf8.RuneCountInString(q) >= 6 {
+			if (utf8.RuneCountInString(code) >= 5 && strings.Contains(q, code)) ||
+				(utf8.RuneCountInString(name) >= 5 && strings.Contains(q, name)) {
+				return &brands[i]
+			}
+		}
+	}
+	// Fuzzy fallback (Levenshtein) for typos like "naval" -> "haval", "shkola" -> "skoda"
+	if fuzzyMaxDist(utf8.RuneCountInString(q)) > 0 {
+		bestIdx := -1
+		bestDist := fuzzyMaxDist(utf8.RuneCountInString(q)) + 1
+		for i := range brands {
+			cands := []string{
+				strings.ToLower(brands[i].Code),
+				strings.ToLower(brands[i].Name),
+				strings.ToLower(brands[i].RuName),
+			}
+			if idx := bestFuzzyMatch(q, cands); idx >= 0 {
+				d := levenshteinRunes(q, cands[idx])
+				if d < bestDist {
+					bestDist = d
+					bestIdx = i
+				}
+			}
+		}
+		if bestIdx >= 0 {
+			return &brands[bestIdx]
 		}
 	}
 	return nil
@@ -472,6 +665,61 @@ func (s *Service) matchModel(w string, res *SearchResult) bool {
 					}
 					matched = true
 				}
+			}
+			if !matched && fuzzyMaxDist(utf8.RuneCountInString(w)) > 0 {
+				bestIdx := -1
+				bestDist := fuzzyMaxDist(utf8.RuneCountInString(w)) + 1
+				for idx, m := range models {
+					cands := []string{
+						strings.ToLower(m.Code),
+						strings.ToLower(m.Name),
+						strings.ToLower(m.RuName),
+					}
+					if ci := bestFuzzyMatch(w, cands); ci >= 0 {
+						d := levenshteinRunes(w, cands[ci])
+						if d < bestDist {
+							bestDist = d
+							bestIdx = idx
+						}
+					}
+				}
+				if bestIdx >= 0 {
+					m := models[bestIdx]
+					res.Parser["model"] = append(res.Parser["model"], m)
+					res.Filter.Model = append(res.Filter.Model, m.Code)
+					res.Pseudo["model"] = PseudoEntry{"Модель", m.Name}
+					matched = true
+				}
+			}
+		}
+	}
+	return matched
+}
+
+func (s *Service) matchModelWithoutBrand(w string, res *SearchResult) bool {
+	if s.db == nil {
+		return false
+	}
+	w = strings.ToLower(w)
+	matched := false
+	seenCode := make(map[string]bool)
+	for _, table := range []string{"yapps_app_cis_models_new", "yapps_app_cis_models_used"} {
+		var models []Model
+		s.db.Select(&models, fmt.Sprintf("SELECT id, ext_id, brand_id, code, name, ru_name FROM %s", table))
+		for _, m := range models {
+			if seenCode[m.Code] {
+				continue
+			}
+			if strings.Contains(strings.ToLower(m.Name), w) ||
+				strings.Contains(strings.ToLower(m.RuName), w) ||
+				strings.Contains(strings.ToLower(m.Code), w) {
+				seenCode[m.Code] = true
+				res.Parser["model"] = append(res.Parser["model"], m)
+				res.Filter.Model = append(res.Filter.Model, m.Code)
+				if !matched {
+					res.Pseudo["model"] = PseudoEntry{"Модель", m.Name}
+				}
+				matched = true
 			}
 		}
 	}
@@ -555,7 +803,8 @@ func (s *Service) fillCounts(res *SearchResult) {
 		res.Filter.PowerFrom == 0 && res.Filter.PowerTo == 0 &&
 		res.Filter.MileageTo == 0 && len(res.Filter.Transmission) == 0 &&
 		len(res.Filter.Engine) == 0 && len(res.Filter.Drive) == 0 &&
-		len(res.Filter.Body) == 0 && len(res.Filter.Color) == 0 {
+		len(res.Filter.Body) == 0 && len(res.Filter.Color) == 0 &&
+		!res.Filter.CityFiltered {
 		res.Counts = SearchCounts{}
 		return
 	}

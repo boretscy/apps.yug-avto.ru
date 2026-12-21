@@ -27,7 +27,19 @@ var (
 	rePhone = regexp.MustCompile(`(?:(?:\+|8|7)[\s\-\(\)]*)?(?:\d[\s\-\(\)]*){10,11}`)
 	// 17-char VIN (excluding I, O, Q per ISO 3779, case-insensitive)
 	reVIN = regexp.MustCompile(`(?i)\b[a-hj-npr-z0-9]{17}\b`)
+	// Scanner / exploit probe patterns (SQLi, XSS) filtered out of search telemetry
+	reScannerSQLi = regexp.MustCompile(`(?i)(?:\bsleep\s*\(|\bwaitfor\b|\bunion\s+select\b|\b(?:and|or)\s+\d+\s*=\s*\d+|--\s+-|/\*|\*/|;\s*(?:drop|select|insert|delete|update)\b)`)
+	reScannerXSS = regexp.MustCompile(`(?i)(?:<\s*/?\s*(?:script|b|img|svg|iframe|body|input|a|div)\b|javascript:|onerror\s*=|onload\s*=|alert\s*\()`)
+	reScannerQuoteJunk = regexp.MustCompile(`['"<>]{2,}|['"][a-zA-Z0-9_]*[<>()]`)
 )
+
+// IsScannerNoise reports whether a query looks like an automated SQLi/XSS probe.
+func IsScannerNoise(s string) bool {
+	if s == "" {
+		return false
+	}
+	return reScannerSQLi.MatchString(s) || reScannerXSS.MatchString(s) || reScannerQuoteJunk.MatchString(s)
+}
 
 // SearchLogEntry represents one anonymized search telemetry record.
 type SearchLogEntry struct {
@@ -117,6 +129,9 @@ func (sl *SearchLogger) Log(queryRaw string, res *SearchResult, latencyMs int64,
 	}
 	trimmed := strings.TrimSpace(queryRaw)
 	if utf8.RuneCountInString(trimmed) < 2 {
+		return
+	}
+	if IsScannerNoise(trimmed) {
 		return
 	}
 
