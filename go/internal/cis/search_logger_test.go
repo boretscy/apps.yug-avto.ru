@@ -74,3 +74,27 @@ func TestSanitizeQueryOrderMaskThenTruncate(t *testing.T) {
 		t.Fatalf("SanitizeQuery exceeded max runes: %d", len([]rune(got)))
 	}
 }
+
+func TestIsScannerNoise(t *testing.T) {
+	cases := []struct {
+		query string
+		want  bool
+	}{
+		{"lada\x27 AND SLEEP(3)-- -", true},
+		{"lada\x27 AND 1=2-- -", true},
+		{"lada\x27MeuoAO<\x27\">)ccWmZJ", true},
+		{"<b>XSSTEST</b>", true},
+		{"<script>alert(1)</script>", true},
+		{"chery UNION SELECT 1,2", true},
+		{"Хуавей дарго с пробегом", false},
+		{"Chery Tiggo 7 Pro Max", false},
+		{"naval jolion", false},
+		{"Краснодар", false},
+		{"omoda Frnbd", false},
+	}
+	for _, tc := range cases {
+		if got := IsScannerNoise(tc.query); got != tc.want {
+			t.Errorf("IsScannerNoise(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+	}
+}

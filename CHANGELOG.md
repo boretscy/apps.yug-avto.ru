@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-21]
+### Added
+- **Улучшение Слоя 1 поиска авто и очистка телеметрии (`go/internal/cis/`):**
+  - В `search_logger.go` добавлен фильтр шума сканеров (`IsScannerNoise`) для отсева SQLi/XSS-проб из `cis_search_logs`.
+  - В `search.go` добавлены: пословный fallback `fixLayout`, fuzzy-матчинг брендов и моделей по расстоянию Левенштейна, fallback-поиск модели без бренда (для слов от 4 символов), голосовые синонимы (`хуавей` -> `haval`) и распознавание городов (`Краснодар`, `Майкоп`, `Новороссийск`, `Яблоновский`) с учётом `CityFiltered` в `fillCounts`.
+  - Добавлены unit-тесты в `search_logger_test.go` и `search_test.go`.
+
 ## [2026-12-18]
 ### Added
 - **Фаза 1 Decision-модели поиска (`go/internal/cis/`, внедрено 2026-12-11):**
