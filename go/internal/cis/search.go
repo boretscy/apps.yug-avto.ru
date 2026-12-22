@@ -37,6 +37,18 @@ type SearchCounts struct {
 var (
 	stopWords = map[string]bool{
 		"или": true, "и": true, "на": true, "с": true, "без": true,
+		"не": true, "в": true, "во": true, "для": true, "кроме": true,
+		"до": true, "от": true, "по": true, "за": true, "из": true,
+		"под": true, "при": true, "только": true, "юг": true, "авто": true,
+		"машина": true, "машины": true, "автомобиль": true, "автомобили": true,
+		"ili": true, "na": true, "bez": true, "ne": true, "vo": true, "dlya": true,
+		"krome": true, "do": true, "ot": true, "po": true, "za": true, "iz": true,
+		"pod": true, "pri": true, "tolko": true, "yug": true, "avto": true,
+		"mashina": true, "mashiny": true, "avtomobil": true, "avtomobili": true,
+		"probegom": true, "probeg": true, "nalichii": true, "skidkoy": true, "skidka": true,
+		"novyy": true, "novaya": true, "novye": true, "semeynyy": true, "nedorogoy": true,
+		"byudzhetnyy": true, "kommercheskiy": true, "rybalki": true, "kitayskiy": true,
+		"kitaytsev": true, "russkiy": true, "privod": true, "privoda": true,
 		"or": true, "and": true, "the": true, "a": true, "an": true,
 	}
 
@@ -170,7 +182,7 @@ var (
 		"4wd":             "full",
 		"4x4":             "full",
 		"передний привод": "front",
-		"задний привод":   "rear",
+		"задний привод":   "rare",
 	}
 
 	synonymMap = map[string]string{
@@ -195,17 +207,17 @@ var (
 		"седан": "sedan", "универсал": "wagon",
 		"хэтч": "hatchback", "хетч": "hatchback",
 		"лифтбек": "liftback", "кабриолет": "cabriolet",
-		"купе": "coupe", "кроссовер": "crossover",
+		"купе": "cupe", "кроссовер": "crossover",
 		"внедорожник": "suv", "паркетник": "crossover",
 		"минивен": "minivan", "минивэн": "minivan",
 		"пикап": "pickup", "фургон": "van",
-		"автомат": "auto", "механика": "manual", "ручка": "manual",
-		"робот": "robot", "вариатор": "cvt",
-		"акпп": "auto", "мкпп": "manual",
-		"полный": "full", "передний": "front", "задний": "rear",
+		"автомат": "auto", "механика": "mech", "ручка": "mech",
+		"робот": "robot", "вариатор": "variator",
+		"акпп": "auto", "мкпп": "mech",
+		"полный": "full", "передний": "front", "задний": "rare",
 		"бензин": "petrol", "бензинов": "petrol",
 		"дизель": "diesel", "гибрид": "gibrid",
-		"электро": "electric", "газ": "gas",
+		"электро": "electro", "газ": "gas",
 		"белый": "white", "черный": "black", "чёрный": "black",
 		"красный": "red", "синий": "blue",
 		"зеленый": "green", "зелёный": "green",
@@ -214,6 +226,23 @@ var (
 		"оранжевый": "orange", "коричнев": "brown",
 		"бежевый": "beige", "фиолетов": "purple",
 		"золотой": "gold", "бордов": "burgundy",
+		"universal": "wagon", "universaly": "wagon",
+		"krossover": "crossover", "krossovery": "crossover", "parketnik": "crossover",
+		"vnedorozhnik": "suv", "vnedorozhniki": "suv", "dzhip": "suv",
+		"pikap": "pickup", "pikapy": "pickup",
+		"sedan": "sedan", "sedany": "sedan",
+		"khetchbek": "hatchback", "khetch": "hatchback",
+		"liftbek": "liftback", "miniven": "minivan",
+		"furgon": "van", "bortovoy": "flatbed", "mikroavtobus": "microbus",
+		"kupe": "cupe", "kabriolet": "cabriolet",
+		"avtomat": "auto", "avtomate": "auto", "akpp": "auto",
+		"mekhanika": "mech", "mekhanike": "mech", "mkpp": "mech", "ruchka": "mech",
+		"robot": "robot", "robote": "robot", "variator": "variator", "variatore": "variator",
+		"polnyy": "full", "polnom": "full", "peredniy": "front", "perednego": "front", "zadniy": "rare",
+		"benzin": "petrol", "benzinovyy": "petrol", "dizel": "diesel", "dizele": "diesel",
+		"gibrid": "gibrid", "elektro": "electro", "elektromobil": "electro",
+		"gaz": "gas", "gazu": "gas", "turbo": "turbo",
+		"khuavey": "haval", "khaveyl": "haval", "khaval": "haval",
 	}
 )
 
@@ -370,11 +399,13 @@ func (s *Service) matchWords(words []string, res *SearchResult) {
 			used[i] = true
 			continue
 		}
-		// Per-word layout fallback for mixed-language queries (e.g. "omoda Frnbd")
-		fixed := strings.ToLower(strings.TrimSpace(fixLayout(w)))
-		if fixed != "" && fixed != w && s.matchSingleWord(fixed, &matchedBrand, res) {
-			used[i] = true
-			continue
+		// Per-word layout fallback ONLY for Latin-only words (e.g. "omoda Frnbd" -> "актив")
+		if isLatinOnly(w) {
+			fixed := strings.ToLower(strings.TrimSpace(fixLayout(w)))
+			if fixed != "" && fixed != w && s.matchSingleWord(fixed, &matchedBrand, res) {
+				used[i] = true
+				continue
+			}
 		}
 	}
 
@@ -392,25 +423,25 @@ func (s *Service) matchWords(words []string, res *SearchResult) {
 	}
 }
 
+func isLatinOnly(s string) bool {
+	hasLat := false
+	for _, r := range s {
+		if (r >= 0x0400 && r <= 0x04FF) {
+			return false
+		}
+		if (r >= 65 && r <= 90) || (r >= 97 && r <= 122) {
+			hasLat = true
+		}
+	}
+	return hasLat
+}
+
 func (s *Service) matchSingleWord(w string, matchedBrand *bool, res *SearchResult) bool {
 	canonical := synonymMap[w]
 	if canonical != "" {
 		w = canonical
 	}
 	if s.matchCity(w, res) {
-		return true
-	}
-	if !*matchedBrand && s.matchBrand(w, res) {
-		*matchedBrand = true
-		return true
-	}
-	if *matchedBrand && s.matchModel(w, res) {
-		return true
-	}
-	if s.matchEngineSimple(w, res) {
-		return true
-	}
-	if s.matchColorSimple(w, res) {
 		return true
 	}
 	if s.matchBodySimple(w, res) {
@@ -420,6 +451,19 @@ func (s *Service) matchSingleWord(w string, matchedBrand *bool, res *SearchResul
 		return true
 	}
 	if s.matchDriveSimple(w, res) {
+		return true
+	}
+	if s.matchEngineSimple(w, res) {
+		return true
+	}
+	if s.matchColorSimple(w, res) {
+		return true
+	}
+	if !*matchedBrand && s.matchBrand(w, res) {
+		*matchedBrand = true
+		return true
+	}
+	if *matchedBrand && s.matchModel(w, res) {
 		return true
 	}
 	return false
@@ -438,6 +482,10 @@ var searchCityAliases = map[string]string{
 	"яблоновский":   "yablonovskiy",
 	"яблоновском":   "yablonovskiy",
 	"yablonovskiy":  "yablonovskiy",
+	"krasnodare":    "krasnodar",
+	"maykope":       "maykop",
+	"novorossiyske": "novorossiysk",
+	"yablonovskom":  "yablonovskiy",
 }
 
 func (s *Service) matchCity(w string, res *SearchResult) bool {
@@ -576,7 +624,7 @@ func (s *Service) findBrand(q string) *Brand {
 
 func matchBrandFromList(q string, brands []Brand) *Brand {
 	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" {
+	if utf8.RuneCountInString(q) < 3 {
 		return nil
 	}
 	for i := range brands {
@@ -719,6 +767,17 @@ func (s *Service) matchModelWithoutBrand(w string, res *SearchResult) bool {
 				res.Filter.Model = append(res.Filter.Model, m.Code)
 				if !matched {
 					res.Pseudo["model"] = PseudoEntry{"Модель", m.Name}
+					if len(res.Filter.Brand) == 0 && m.BrandID > 0 {
+						for _, br := range s.loadBrands() {
+							if br.ID == m.BrandID {
+								bCopy := br
+								res.Parser["brand"] = append(res.Parser["brand"], &bCopy)
+								res.Filter.Brand = append(res.Filter.Brand, bCopy.Code)
+								res.Pseudo["brand"] = PseudoEntry{"Бренд", bCopy.Name}
+								break
+							}
+						}
+					}
 				}
 				matched = true
 			}
