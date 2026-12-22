@@ -1,6 +1,7 @@
 package cis
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -950,7 +951,28 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.searchLogger.Log(query, res, time.Since(start).Milliseconds(), "dict")
+	latencyMs := time.Since(start).Milliseconds()
+	if s.decisionMode == "shadow" && s.decisionModel != nil && !IsScannerNoise(query) {
+		qCopy := query
+		resCopy := res
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), decisionDefaultTimeout)
+			defer cancel()
+			pred, err := s.decisionModel.Predict(ctx, qCopy)
+			payload := map[string]interface{}{"status": "ok"}
+			if err != nil {
+				payload["status"] = err.Error()
+			} else if pred != nil {
+				payload["predicted"] = pred.Labels
+				payload["scores"] = pred.Scores
+				payload["inference_ms"] = pred.InferenceMs
+			}
+			shadowJSON, _ := json.Marshal(payload)
+			s.searchLogger.LogWithShadow(qCopy, resCopy, latencyMs, "shadow", shadowJSON)
+		}()
+	} else {
+		s.searchLogger.Log(query, res, latencyMs, "dict")
+	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(res)

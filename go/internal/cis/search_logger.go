@@ -124,6 +124,11 @@ func SanitizeQuery(s string) string {
 
 // Log enqueues a search log entry without blocking. Drops on full buffer.
 func (sl *SearchLogger) Log(queryRaw string, res *SearchResult, latencyMs int64, modelMode string) {
+	sl.LogWithShadow(queryRaw, res, latencyMs, modelMode, nil)
+}
+
+// LogWithShadow enqueues a search log entry with optional shadow_diff_json payload.
+func (sl *SearchLogger) LogWithShadow(queryRaw string, res *SearchResult, latencyMs int64, modelMode string, shadowDiffJSON []byte) {
 	if sl == nil || sl.db == nil {
 		return
 	}
@@ -161,6 +166,7 @@ func (sl *SearchLogger) Log(queryRaw string, res *SearchResult, latencyMs int64,
 		IsZeroResult:     countsNew == 0 && countsUsed == 0,
 		LatencyMs:        latencyMs,
 		ModelMode:        modelMode,
+		ShadowDiffJSON:   shadowDiffJSON,
 	}
 
 	select {

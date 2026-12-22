@@ -62,7 +62,9 @@ func defaultBrandAlias(brandCode string) BrandAlias {
 }
 
 type Service struct {
-	searchLogger *SearchLogger
+	searchLogger  *SearchLogger
+	decisionModel *DecisionModel
+	decisionMode  string
 	db             *sqlx.DB
 	crm            *autocrm.Client
 	bodies         []Body
@@ -1749,5 +1751,28 @@ func (s *Service) InitSearchLogger(env string) {
 func (s *Service) ShutdownSearchLogger() {
 	if s.searchLogger != nil {
 		s.searchLogger.Shutdown()
+	}
+}
+
+// InitDecisionModel loads the local ONNX int8 search decision model when mode is shadow.
+func (s *Service) InitDecisionModel(mode, dir string) error {
+	s.decisionMode = mode
+	if mode != "shadow" || dir == "" {
+		return nil
+	}
+	dm, err := NewDecisionModel(dir)
+	if err != nil {
+		s.decisionMode = "off"
+		return err
+	}
+	s.decisionModel = dm
+	log.Printf("cis: search decision model loaded (mode=%s, dir=%s, classes=%d)", mode, dir, len(dm.labels))
+	return nil
+}
+
+// ShutdownDecisionModel releases ONNX Runtime sessions cleanly.
+func (s *Service) ShutdownDecisionModel() {
+	if s.decisionModel != nil {
+		s.decisionModel.Close()
 	}
 }
