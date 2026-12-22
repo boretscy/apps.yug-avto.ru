@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	ort "github.com/yalue/onnxruntime_go"
+	"github.com/yugavto/apps/pkg/ortenv"
 	"golang.org/x/image/draw"
 )
 
@@ -32,11 +33,8 @@ func NewDetector(modelPath string) (*Detector, error) {
 		return nil, nil
 	}
 
-	libPath := "/usr/lib/x86_64-linux-gnu/libonnxruntime.so"
-	ort.SetSharedLibraryPath(libPath)
-
-	if err := ort.InitializeEnvironment(); err != nil {
-		return nil, fmt.Errorf("init onnx env: %w", err)
+	if err := ortenv.Init(); err != nil {
+		return nil, err
 	}
 
 	data := make([]float32, 1*3*letterboxSize*letterboxSize)
@@ -44,7 +42,6 @@ func NewDetector(modelPath string) (*Detector, error) {
 	inputShape := ort.NewShape(1, 3, letterboxSize, letterboxSize)
 	input, err := ort.NewTensor(inputShape, data)
 	if err != nil {
-		ort.DestroyEnvironment()
 		return nil, fmt.Errorf("input tensor: %w", err)
 	}
 
@@ -52,21 +49,27 @@ func NewDetector(modelPath string) (*Detector, error) {
 	output, err := ort.NewEmptyTensor[float32](outputShape)
 	if err != nil {
 		input.Destroy()
-		ort.DestroyEnvironment()
 		return nil, fmt.Errorf("output tensor: %w", err)
 	}
+
+	opts, err := ortenv.NewSingleThreadOptions()
+	if err != nil {
+		input.Destroy()
+		output.Destroy()
+		return nil, err
+	}
+	defer opts.Destroy()
 
 	session, err := ort.NewAdvancedSession(modelPath,
 		[]string{"images"},
 		[]string{"output0"},
 		[]ort.Value{input},
 		[]ort.Value{output},
-		nil,
+		opts,
 	)
 	if err != nil {
 		input.Destroy()
 		output.Destroy()
-		ort.DestroyEnvironment()
 		return nil, fmt.Errorf("new session: %w", err)
 	}
 
@@ -85,7 +88,6 @@ func (d *Detector) Destroy() {
 	d.session.Destroy()
 	d.input.Destroy()
 	d.output.Destroy()
-	ort.DestroyEnvironment()
 }
 
 type pred struct {

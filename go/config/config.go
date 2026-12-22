@@ -29,7 +29,9 @@ type Config struct {
 	ImageBaseURL   string `envconfig:"IMAGE_BASE_URL" default:"https://apps.avatr-yugavto.ru"`
 
 	ProjectRoot    string `envconfig:"PROJECT_ROOT" default:"/var/www/admin/data/www/apps.avatr-yugavto.ru"`
-	ONNXModelPath string `envconfig:"ONNX_MODEL_PATH"`
+	ONNXModelPath      string `envconfig:"ONNX_MODEL_PATH"`
+	SearchDecisionMode string `envconfig:"SEARCH_DECISION_MODE" default:"off"`
+	SearchDecisionDir  string `envconfig:"SEARCH_DECISION_DIR"`
 }
 
 func Load() (*Config, error) {

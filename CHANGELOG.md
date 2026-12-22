@@ -1,5 +1,13 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-22]
+### Added
+- **Фаза 3 Decision-модели поиска — Shadow Mode (`go/pkg/ortenv/`, `go/internal/cis/`, `go/internal/orientation/`):**
+  - Добавлен единый инициализатор ONNX Runtime `pkg/ortenv` (`sync.Once`, `IntraOpNumThreads=1`, `InterOpNumThreads=1`) для безопасного сосуществования `yolov8n.onnx` и `search_decision_int8.onnx` на 2 vCPU.
+  - Реализован cased Go WordPiece токенизатор (`wordpiece.go`, `wordpiece_test.go`) со 100% конформенс-тестом на 350 эталонных запросах (`golden_tokens.json`).
+  - Реализован инференс-движок `DecisionModel` (`decision_model.go`, `decision_model_test.go`) с пулом из 2 ORT-сессий, таймаутом 50 мс и реальным p95 < 12 мс на `46.29.9.98`.
+  - Подключён `SEARCH_DECISION_MODE=shadow` (`config.go`, `main.go`, `service.go`, `search.go`, `search_logger.go`): асинхронная запись `shadow_diff_json` и `model_mode=shadow` в `cis_search_logs` без изменения выдачи клиентам.
+
 ## [2026-12-21]
 ### Added
 - **Улучшение Слоя 1 поиска авто и очистка телеметрии (`go/internal/cis/`):**

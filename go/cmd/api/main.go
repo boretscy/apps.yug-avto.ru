@@ -68,6 +68,9 @@ func main() {
 		log.Fatalf("init: %v", err)
 	}
 	cisSvc.InitSearchLogger(cfg.EffectiveSearchEnv())
+	if err := cisSvc.InitDecisionModel(cfg.SearchDecisionMode, cfg.SearchDecisionDir); err != nil {
+		log.Printf("WARN: decision model init failed (falling back to dict): %v", err)
+	}
 
 	widgetsSvc := widgets.NewService(database, cfg.ProjectRoot, cfg.APIToken)
 	widgetsHdr := widgets.NewHandler(widgetsSvc)
@@ -111,6 +114,7 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Fatalf("server graceful shutdown failed: %v", err)
 	}
+	cisSvc.ShutdownDecisionModel()
 	cisSvc.ShutdownSearchLogger()
 	log.Println("API server stopped gracefully")
 }
