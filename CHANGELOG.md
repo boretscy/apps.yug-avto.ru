@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-22] (fix)
+### Fixed
+- **Фикс багов Слоя 1 поиска (`go/internal/cis/search.go`):**
+  - Добавлены транслитерированные формы в `stopWords`, `synonymMap` и `searchCityAliases` (учтён транслит `normalizeQuery` до `matchWords`), исправлены коды БД (`mech`, `variator`, `rare`, `electro`, `cupe`).
+  - Проверка фасетов (город/кузов/КПП/привод/двигатель/цвет) выполняется до поиска бренда, а для `matchBrandFromList` введён минимум 3 руны — устранены ложные бренды (`Chevrolet NAV`, `Genesis`, `Aito`) на предлогах и фасетных словах.
+  - В `matchModelWithoutBrand` добавлено авто-подтягивание `Brand` по `m.BrandID` (например, `Гранта Универсал` теперь возвращает и `brand=lada`, и `model`, и `body=wagon`).
+
 ## [2026-12-22]
 ### Added
 - **Фаза 3 Decision-модели поиска — Shadow Mode (`go/pkg/ortenv/`, `go/internal/cis/`, `go/internal/orientation/`):**
