@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"sync/atomic"
-	"time"
 
 	"github.com/robfig/cron/v3"
 
@@ -36,8 +35,24 @@ func main() {
 	c := cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
 
 	var isProcessingImages atomic.Bool
+	var needBrandsModelsSync atomic.Bool
 
 	runSync := func() {
+		if needBrandsModelsSync.CompareAndSwap(true, false) {
+			log.Println("CIS brands/models daily sync start")
+			brands, err := cisSvc.SyncBrandsWithItems("new")
+			if err != nil {
+				log.Printf("brands sync error: %v", err)
+			} else {
+				for _, b := range brands {
+					if err := cisSvc.SyncModels(b.ID, "new"); err != nil {
+						log.Printf("models sync %d error: %v", b.ID, err)
+					}
+				}
+				log.Println("brands/models sync done")
+			}
+		}
+
 		log.Println("CIS new vehicles sync start")
 		newResult, err := cisSvc.SyncNewVehicles()
 		if err != nil {
@@ -92,22 +107,8 @@ func main() {
 	go safeRunSync()
 
 	c.AddFunc("0 6 * * *", func() {
-		log.Println("CIS brands/models daily sync")
-		if err := cisSvc.SyncBrands("new"); err != nil {
-			log.Printf("brands sync error: %v", err)
-		}
-		brands, err := crm.GetBrands()
-		if err != nil {
-			log.Printf("get brands error: %v", err)
-			return
-		}
-		for _, b := range brands.Items {
-			if err := cisSvc.SyncModels(b.ID, "new"); err != nil {
-				log.Printf("models sync %d error: %v", b.ID, err)
-			}
-			time.Sleep(1500 * time.Millisecond)
-		}
-		log.Println("brands/models sync done")
+		log.Println("CIS brands/models daily sync scheduled for next sync cycle")
+		needBrandsModelsSync.Store(true)
 	})
 
 	c.AddFunc("0 4 * * *", func() {
