@@ -87,8 +87,8 @@ func (c *Client) clientWithTimeout(timeout time.Duration) *http.Client {
 }
 
 func (c *Client) request(path string, timeout time.Duration) ([]byte, error) {
-	// Apply rate limiting only to bulk list queries
-	if strings.Contains(path, "/vehicles/all") || strings.Contains(path, "/tradein/vehicles") {
+	// Apply rate limiting to bulk list and brand/model reference queries
+	if strings.Contains(path, "/vehicles/all") || strings.Contains(path, "/tradein/vehicles") || strings.Contains(path, "/brands") {
 		c.throttleList()
 	}
 

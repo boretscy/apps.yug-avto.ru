@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-24]
+### Fixed
+- **Устранение 403 WAF ServicePipe при ежедневной синхронизации брендов и моделей (`go/pkg/autocrm/client.go`, `go/internal/cis/service.go`, `go/cmd/cron/main.go`):**
+  - В `autocrm.Client.request` пауза rate-limiter (`10.5s`, `throttleList`) распространена на запросы `/brands` и `/brands/{id}/models`.
+  - В `cis.Service` добавлен метод `SyncBrandsWithItems`, исключающий повторный дублирующий вызов `GetBrands()` подряд (использован в `cmd/cron/main.go` и `SyncAllBrands`).
+  - В `cmd/cron/main.go` убрана гонка джоба `0 6 * * *` с циклом `safeRunSync`: расписание выставляет атомарный флаг `needBrandsModelsSync`, а синхронизация брендов и моделей выполняется последовательно внутри `runSync()` под защитой `isSyncing` до `SyncNewVehicles()`.
+
 ## [2026-12-22] (fix)
 ### Fixed
 - **Фикс багов Слоя 1 поиска (`go/internal/cis/search.go`):**

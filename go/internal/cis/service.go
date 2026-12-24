@@ -668,9 +668,14 @@ func (s *Service) apiTable() string {
 }
 
 func (s *Service) SyncBrands(section string) error {
+	_, err := s.SyncBrandsWithItems(section)
+	return err
+}
+
+func (s *Service) SyncBrandsWithItems(section string) ([]autocrm.BrandItem, error) {
 	brands, err := s.crm.GetBrands()
 	if err != nil {
-		return fmt.Errorf("get brands: %w", err)
+		return nil, fmt.Errorf("get brands: %w", err)
 	}
 
 	for _, b := range brands.Items {
@@ -701,12 +706,12 @@ func (s *Service) SyncBrands(section string) error {
 			ON DUPLICATE KEY UPDATE name = VALUES(name), ru_name = VALUES(ru_name), code = VALUES(code)
 		`, b.ID, code, brandName, ruName)
 		if err != nil {
-			return fmt.Errorf("save brand %s: %w", brandName, err)
+			return nil, fmt.Errorf("save brand %s: %w", brandName, err)
 		}
 	}
 
 	log.Printf("synced %d brands for %s", len(brands.Items), section)
-	return nil
+	return brands.Items, nil
 }
 
 func (s *Service) SyncModels(brandExtID int, section string) error {
@@ -788,15 +793,12 @@ func (s *Service) SyncUsedModels(models []autocrm.FilterModel) error {
 }
 
 func (s *Service) SyncAllBrands() error {
-	if err := s.SyncBrands("new"); err != nil {
-		return err
-	}
-	brands, err := s.crm.GetBrands()
+	brands, err := s.SyncBrandsWithItems("new")
 	if err != nil {
 		return err
 	}
 
-	for _, b := range brands.Items {
+	for _, b := range brands {
 		if err := s.SyncModels(b.ID, "new"); err != nil {
 			return err
 		}
