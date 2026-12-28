@@ -15,10 +15,13 @@ type VehicleFilter struct {
 	Model         []string `json:"model,omitempty"`
 	NotModel      []string `json:"not_model,omitempty"`
 	Equipment     []string `json:"equipment,omitempty"`
-	Transmission  []string `json:"transmission,omitempty"`
-	Engine        []string `json:"engine,omitempty"`
-	Drive         []string `json:"drive,omitempty"`
-	Body          []string `json:"body,omitempty"`
+	Transmission    []string `json:"transmission,omitempty"`
+	NotTransmission []string `json:"not_transmission,omitempty"`
+	Engine          []string `json:"engine,omitempty"`
+	Drive           []string `json:"drive,omitempty"`
+	NotDrive        []string `json:"not_drive,omitempty"`
+	Body            []string `json:"body,omitempty"`
+	NotBody         []string `json:"not_body,omitempty"`
 	Color         []string `json:"color,omitempty"`
 	Dealership    []int    `json:"dealership,omitempty"`
 	NotDealership []int    `json:"not_dealership,omitempty"`
@@ -182,6 +185,25 @@ func (s *Service) buildConditions(f VehicleFilter) (string, []interface{}) {
 		wheres = append(wheres, fmt.Sprintf("v.transmission IN (%s)", strings.Join(placeholders, ",")))
 	}
 
+	if len(f.NotTransmission) > 0 {
+		var vals []string
+		for _, tr := range f.NotTransmission {
+			vals = append(vals, tr)
+			for _, t := range s.transmissions {
+				if t.Code == tr {
+					vals = append(vals, fmt.Sprintf("t_%d", t.ID))
+					break
+				}
+			}
+		}
+		placeholders := make([]string, len(vals))
+		for i, v := range vals {
+			placeholders[i] = "?"
+			args = append(args, v)
+		}
+		wheres = append(wheres, fmt.Sprintf("(v.transmission NOT IN (%s) OR v.transmission IS NULL)", strings.Join(placeholders, ",")))
+	}
+
 	if len(f.Engine) > 0 {
 		var vals []string
 		for _, eng := range f.Engine {
@@ -220,6 +242,25 @@ func (s *Service) buildConditions(f VehicleFilter) (string, []interface{}) {
 		wheres = append(wheres, fmt.Sprintf("v.drive IN (%s)", strings.Join(placeholders, ",")))
 	}
 
+	if len(f.NotDrive) > 0 {
+		var vals []string
+		for _, drv := range f.NotDrive {
+			vals = append(vals, drv)
+			for _, d := range s.drives {
+				if d.Code == drv {
+					vals = append(vals, fmt.Sprintf("d_%d", d.ID))
+					break
+				}
+			}
+		}
+		placeholders := make([]string, len(vals))
+		for i, v := range vals {
+			placeholders[i] = "?"
+			args = append(args, v)
+		}
+		wheres = append(wheres, fmt.Sprintf("(v.drive NOT IN (%s) OR v.drive IS NULL)", strings.Join(placeholders, ",")))
+	}
+
 	if len(f.Body) > 0 {
 		var vals []string
 		for _, b := range f.Body {
@@ -237,6 +278,25 @@ func (s *Service) buildConditions(f VehicleFilter) (string, []interface{}) {
 			args = append(args, v)
 		}
 		wheres = append(wheres, fmt.Sprintf("v.body IN (%s)", strings.Join(placeholders, ",")))
+	}
+
+	if len(f.NotBody) > 0 {
+		var vals []string
+		for _, bd := range f.NotBody {
+			vals = append(vals, bd)
+			for _, b := range s.bodies {
+				if b.Code == bd {
+					vals = append(vals, fmt.Sprintf("b_%d", b.ID))
+					break
+				}
+			}
+		}
+		placeholders := make([]string, len(vals))
+		for i, v := range vals {
+			placeholders[i] = "?"
+			args = append(args, v)
+		}
+		wheres = append(wheres, fmt.Sprintf("(v.body NOT IN (%s) OR v.body IS NULL)", strings.Join(placeholders, ",")))
 	}
 
 	if len(f.Color) > 0 {

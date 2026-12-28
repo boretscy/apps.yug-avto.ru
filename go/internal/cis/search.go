@@ -864,25 +864,31 @@ func (s *Service) fillCounts(res *SearchResult) {
 		res.Filter.MileageTo == 0 && len(res.Filter.Transmission) == 0 &&
 		len(res.Filter.Engine) == 0 && len(res.Filter.Drive) == 0 &&
 		len(res.Filter.Body) == 0 && len(res.Filter.Color) == 0 &&
-		!res.Filter.CityFiltered {
+		len(res.Filter.NotBrand) == 0 && len(res.Filter.NotTransmission) == 0 &&
+		len(res.Filter.NotBody) == 0 && len(res.Filter.NotDrive) == 0 &&
+		res.Filter.Tag == "" && !res.Filter.CityFiltered {
 		res.Counts = SearchCounts{}
 		return
 	}
 
-	newF := res.Filter
-	newF.TypeID = 1
-	if cnt, err := s.CountVehicles(newF); err == nil {
-		res.Counts.New = cnt
-	} else {
-		log.Printf("fillCounts new error: %v", err)
+	res.Counts = SearchCounts{}
+	if res.Filter.TypeID == 0 || res.Filter.TypeID == 1 {
+		newF := res.Filter
+		newF.TypeID = 1
+		if cnt, err := s.CountVehicles(newF); err == nil {
+			res.Counts.New = cnt
+		} else {
+			log.Printf("fillCounts new error: %v", err)
+		}
 	}
-
-	usedF := res.Filter
-	usedF.TypeID = 2
-	if cnt, err := s.CountVehicles(usedF); err == nil {
-		res.Counts.Used = cnt
-	} else {
-		log.Printf("fillCounts used error: %v", err)
+	if res.Filter.TypeID == 0 || res.Filter.TypeID == 2 {
+		usedF := res.Filter
+		usedF.TypeID = 2
+		if cnt, err := s.CountVehicles(usedF); err == nil {
+			res.Counts.Used = cnt
+		} else {
+			log.Printf("fillCounts used error: %v", err)
+		}
 	}
 }
 
@@ -1010,6 +1016,17 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.decisionMode == "fallback" && s.decisionModel != nil && res != nil &&
+		res.Counts.New == 0 && res.Counts.Used == 0 &&
+		!IsScannerNoise(query) && !isIncompleteLiveQuery(query) {
+		if applied, fbJSON := s.applyDecisionFallback(query, res); applied {
+			s.searchLogger.LogWithShadow(query, res, time.Since(start).Milliseconds(), "fallback", fbJSON)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			json.NewEncoder(w).Encode(res)
+			return
+		}
+	}
+
 	latencyMs := time.Since(start).Milliseconds()
 	if s.decisionMode == "shadow" && s.decisionModel != nil && !IsScannerNoise(query) {
 		qCopy := query
@@ -1035,4 +1052,154 @@ func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	json.NewEncoder(w).Encode(res)
+}
+
+
+var (
+	decisionChineseBrands = []string{
+		"chery", "geely", "haval", "haval-city", "haval-pro", "omoda", "jaecoo",
+		"exeed", "jetour", "changan", "tank", "lixiang", "voyah", "baic", "kaiyi",
+		"faw", "gac", "hongqi", "belgee", "tenet", "deepal", "jeland", "xpeng", "jac",
+	}
+	decisionRussianBrands = []string{
+		"lada", "uaz", "gaz", "moskvich", "sollers", "xsite", "evolute",
+	}
+)
+
+func isIncompleteLiveQuery(q string) bool {
+	trimmed := strings.TrimSpace(q)
+	if utf8.RuneCountInString(trimmed) < 4 {
+		return true
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) >= 2 && utf8.RuneCountInString(fields[len(fields)-1]) == 1 {
+		return true
+	}
+	return false
+}
+
+func removeFromSlice(list []string, target string) []string {
+	out := list[:0]
+	for _, x := range list {
+		if !strings.EqualFold(x, target) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func (s *Service) applyDecisionFallback(query string, res *SearchResult) (bool, []byte) {
+	ctx, cancel := context.WithTimeout(context.Background(), decisionDefaultTimeout)
+	defer cancel()
+
+	pred, err := s.decisionModel.Predict(ctx, query)
+	if err != nil || pred == nil || len(pred.Labels) == 0 {
+		return false, nil
+	}
+
+	changed := false
+	for _, lbl := range pred.Labels {
+		parts := strings.SplitN(lbl, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		k, v := parts[0], parts[1]
+		switch k {
+		case "type":
+			if v == "new" && res.Filter.TypeID == 0 {
+				res.Filter.TypeID = 1
+				res.Pseudo["type"] = PseudoEntry{"Тип", "Новые"}
+				changed = true
+			} else if v == "used" && res.Filter.TypeID == 0 {
+				res.Filter.TypeID = 2
+				res.Pseudo["type"] = PseudoEntry{"Тип", "С пробегом"}
+				changed = true
+			}
+		case "body":
+			if len(res.Filter.Body) == 0 {
+				res.Filter.Body = []string{v}
+				changed = true
+			}
+		case "trans":
+			if len(res.Filter.Transmission) == 0 {
+				res.Filter.Transmission = []string{v}
+				changed = true
+			}
+		case "drive":
+			if len(res.Filter.Drive) == 0 {
+				res.Filter.Drive = []string{v}
+				changed = true
+			}
+		case "engine":
+			if len(res.Filter.Engine) == 0 {
+				res.Filter.Engine = []string{v}
+				changed = true
+			}
+		case "tag":
+			if res.Filter.Tag == "" {
+				res.Filter.Tag = v
+				changed = true
+			}
+		case "city":
+			if !res.Filter.CityFiltered && s.matchCity(v, res) {
+				changed = true
+			}
+		case "not_trans":
+			res.Filter.NotTransmission = append(res.Filter.NotTransmission, v)
+			res.Filter.Transmission = removeFromSlice(res.Filter.Transmission, v)
+			changed = true
+		case "not_body":
+			res.Filter.NotBody = append(res.Filter.NotBody, v)
+			res.Filter.Body = removeFromSlice(res.Filter.Body, v)
+			changed = true
+		case "not_drive":
+			res.Filter.NotDrive = append(res.Filter.NotDrive, v)
+			res.Filter.Drive = removeFromSlice(res.Filter.Drive, v)
+			changed = true
+		case "neg":
+			if v == "not_chinese" {
+				res.Filter.NotBrand = append(res.Filter.NotBrand, decisionChineseBrands...)
+				res.Pseudo["not_brand"] = PseudoEntry{"Исключить", "Китайские бренды"}
+				changed = true
+			} else if v == "not_russian" {
+				res.Filter.NotBrand = append(res.Filter.NotBrand, decisionRussianBrands...)
+				res.Pseudo["not_brand"] = PseudoEntry{"Исключить", "Российские бренды"}
+				changed = true
+			}
+		}
+	}
+
+	if !changed {
+		return false, nil
+	}
+
+	s.fillCounts(res)
+	res.VehiclesNew = nil
+	res.VehiclesUsed = nil
+	if res.Counts.New > 0 {
+		f := res.Filter
+		f.TypeID = 1
+		f.Limit = 3
+		if q, args, err := s.BuildVehicleQuery(f); err == nil {
+			s.db.Select(&res.VehiclesNew, q, args...)
+		}
+	}
+	if res.Counts.Used > 0 {
+		f := res.Filter
+		f.TypeID = 2
+		f.Limit = 3
+		if q, args, err := s.BuildVehicleQuery(f); err == nil {
+			s.db.Select(&res.VehiclesUsed, q, args...)
+		}
+	}
+
+	payload := map[string]interface{}{
+		"status":       "ok",
+		"applied":      true,
+		"predicted":    pred.Labels,
+		"scores":       pred.Scores,
+		"inference_ms": pred.InferenceMs,
+	}
+	b, _ := json.Marshal(payload)
+	return true, b
 }

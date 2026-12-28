@@ -1759,7 +1759,7 @@ func (s *Service) ShutdownSearchLogger() {
 // InitDecisionModel loads the local ONNX int8 search decision model when mode is shadow.
 func (s *Service) InitDecisionModel(mode, dir string) error {
 	s.decisionMode = mode
-	if mode != "shadow" || dir == "" {
+	if (mode != "shadow" && mode != "fallback") || dir == "" {
 		return nil
 	}
 	dm, err := NewDecisionModel(dir)
