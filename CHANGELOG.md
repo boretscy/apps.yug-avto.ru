@@ -1,5 +1,12 @@
 # Changelog - apps.yug-avto.ru (Монолит / Go API)
 
+## [2026-12-28]
+### Added
+- **Фаза 4 (Этап 1) Decision-модели поиска — выход в прод в режиме `fallback` + модель v3 (`go/internal/cis/`):**
+  - В `query.go` (`VehicleFilter` и `BuildVehicleQuery`) добавлены SQL-отрицания `NotTransmission`, `NotBody`, `NotDrive` (`NOT IN (...) OR IS NULL`).
+  - В `search.go` и `service.go` реализован режим `SEARCH_DECISION_MODE=fallback`: ONNX-модель v3 (порог ≥ 0.85, обучена с hard negatives) подключается только при нулевой выдаче Слоя 1 (`counts.new == 0 && counts.used == 0`), с защитой от 1-буквенных обрывков live-ввода (`isIncompleteLiveQuery`) и снятием конфликтующих позитивных фильтров при отрицаниях.
+  - В `decision_model.go` добавлен лексический guard для `trans:auto` (слово `авто` без маркеров КПП больше не триггерит автомат) и регрессионный тест `TestDecisionModelV3HardNegatives` (8/8 антипримеров).
+
 ## [2026-12-24]
 ### Fixed
 - **Устранение 403 WAF ServicePipe при ежедневной синхронизации брендов и моделей (`go/pkg/autocrm/client.go`, `go/internal/cis/service.go`, `go/cmd/cron/main.go`):**

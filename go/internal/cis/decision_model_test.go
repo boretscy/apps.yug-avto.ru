@@ -98,3 +98,42 @@ func TestDecisionModelWithYOLOAndLatency(t *testing.T) {
 		t.Errorf("p95 latency %.2f ms exceeds 40 ms gate", p95)
 	}
 }
+
+func TestDecisionModelV3HardNegatives(t *testing.T) {
+	modelDir := os.Getenv("SEARCH_DECISION_DIR")
+	if modelDir == "" {
+		modelDir = "/var/www/admin/data/www/models/search_decision"
+	}
+	if _, err := os.Stat(filepath.Join(modelDir, "search_decision_int8.onnx")); os.IsNotExist(err) {
+		t.Skipf("decision model not found at %s", modelDir)
+	}
+	dm, err := NewDecisionModel(modelDir)
+	if err != nil {
+		t.Fatalf("NewDecisionModel: %v", err)
+	}
+	defer dm.Close()
+
+	antiCases := []string{
+		"Авто китай",
+		"Авто",
+		"Газ",
+		"танк 4",
+		"Шкода р",
+		"Тойота рав 4",
+		"Машина за 1,700",
+		"Вакансии",
+	}
+	for _, q := range antiCases {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		pred, err := dm.Predict(ctx, q)
+		cancel()
+		if err != nil {
+			t.Fatalf("Predict(%q): %v", q, err)
+		}
+		if len(pred.Labels) > 0 {
+			t.Errorf("Hard negative %q triggered false positives: %v (scores=%v)", q, pred.Labels, pred.Scores)
+		} else {
+			t.Logf("Hard negative %q => [] (PASS)", q)
+		}
+	}
+}

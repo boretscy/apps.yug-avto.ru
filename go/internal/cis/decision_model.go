@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -263,10 +264,14 @@ func (dm *DecisionModel) Predict(ctx context.Context, query string) (*DecisionPr
 		Scores:      make(map[string]float64, 4),
 		InferenceMs: elapsed,
 	}
+	qLower := strings.ToLower(query)
 	for i, logit := range logits {
 		prob := float32(1.0 / (1.0 + math.Exp(float64(-logit))))
 		if prob >= dm.thresholds[i] {
 			lbl := dm.labels[i]
+			if lbl == "trans:auto" && !hasAutoTransHint(qLower) {
+				continue
+			}
 			pred.Labels = append(pred.Labels, lbl)
 			pred.Scores[lbl] = math.Round(float64(prob)*10000) / 10000
 		}
@@ -288,4 +293,11 @@ func (dm *DecisionModel) Close() {
 		dm.slots = nil
 		dm.mu.Unlock()
 	})
+}
+
+func hasAutoTransHint(qLower string) bool {
+	return strings.Contains(qLower, "автомат") ||
+		strings.Contains(qLower, "акпп") ||
+		strings.Contains(qLower, "auto") ||
+		strings.Contains(qLower, "коробк")
 }
